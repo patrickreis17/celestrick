@@ -1,1 +1,25 @@
-{"name":"Celestrick","short_name":"Celestrick","description":"A conta de luz dividida entre irmãos","start_url":"./","scope":"./","display":"standalone","background_color":"#13233A","theme_color":"#13233A","lang":"pt-BR","icons":[{"src":"icon-192.png","sizes":"192x192","type":"image/png","purpose":"any maskable"},{"src":"icon-512.png","sizes":"512x512","type":"image/png","purpose":"any maskable"}]}
+{
+  "name": "Celestrick",
+  "short_name": "Celestrick",
+  "description": "A conta de luz dividida entre irmãos",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#13233A",
+  "theme_color": "#13233A",
+  "lang": "pt-BR",
+  "icons": [
+    {
+      "src": "icon-192.webp",
+      "sizes": "192x192",
+      "type": "image/webp",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "icon-512.webp",
+      "sizes": "512x512",
+      "type": "image/webp",
+      "purpose": "any maskable"
+    }
+  ]
+}

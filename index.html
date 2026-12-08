@@ -5,8 +5,8 @@
 <title>Celestrick</title>
 <meta name="theme-color" content="#13233A">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="icon" type="image/png" href="icon-192.png">
-<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" type="image/webp" href="icon-192.webp">
+<link rel="apple-touch-icon" href="icon-180.webp">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500;700&display=swap">
 <style>
@@ -42,7 +42,11 @@
   --meter-bg:#060C16; --meter-fg:#F7F3E8; --meter-red:#FF6B57;
   color-scheme:dark}
 
+*[hidden]{display:none!important}
 *{box-sizing:border-box}
+.header-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#themeToggle{font-size:12px;padding:7px 10px}
+:root[data-theme="light"]{color-scheme:light}
 body{background:var(--bg);color:var(--ink);font-family:var(--f-body);font-size:15px;line-height:1.5;
   padding-left:max(16px, env(safe-area-inset-left, 0px));padding-right:max(16px, env(safe-area-inset-right, 0px));padding-block:0 48px}
 .wrap{max-width:720px;margin:0 auto;display:flex;flex-direction:column;gap:20px}
@@ -176,7 +180,7 @@ footer{font-size:12px;color:var(--muted);text-align:center}
       </svg>
       <div><h1>Celes<span>trick</span></h1><small>A conta de luz dividida entre irmãos</small></div>
     </div>
-    <div class="sync" id="sync"><i class="dot" id="syncDot"></i><span id="syncTxt">Conectando…</span></div>
+    <div class="header-tools"><button class="btn" id="themeToggle" type="button">Apagar luz</button><div class="sync" id="sync"><i class="dot" id="syncDot"></i><span id="syncTxt">Conectando…</span></div></div>
   </header>
 
   <nav role="tablist">
@@ -219,6 +223,7 @@ footer{font-size:12px;color:var(--muted);text-align:center}
       <div class="panel-head">
         <h2>Talão de luz</h2>
         <span class="eyebrow">Uma conta para as duas casas</span>
+        <button class="btn sky" type="button" id="sendPdf">Enviar talão em PDF</button><input type="file" id="pdfInput" accept="application/pdf,.pdf" hidden>
       </div>
       <div class="grid2">
         <div class="field">
@@ -324,7 +329,7 @@ function monthName(id){
 }
 function nextMonth(id){ const [y,m]=id.split('-').map(Number); const d=new Date(y,m,1); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'); }
 function toast(msg){ const t=$('toast'); t.textContent=msg; t.classList.add('show'); clearTimeout(toast._t); toast._t=setTimeout(()=>t.classList.remove('show'),2600); }
-function store(k,v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} }
+function store(k,v){ localStorage.setItem(k, JSON.stringify(v)); }
 function load(k){ try{ const v=localStorage.getItem(k); return v?JSON.parse(v):null; }catch(e){ return null; } }
 
 /* ---------- form ---------- */
@@ -435,7 +440,7 @@ function render(){
   const exists = historico.some(x=>x.id===($('mes').value||curMonth()));
   sv.textContent = exists ? 'Atualizar mês salvo' : 'Salvar no histórico';
   sv.onclick = salvar;
-  const cp=document.createElement('button'); cp.className='btn'; cp.type='button'; cp.textContent='Copiar resumo pro WhatsApp'; cp.onclick=copiar;
+  const cp=document.createElement('button'); cp.className='btn'; cp.type='button'; cp.textContent='Compartilhar resumo'; cp.onclick=compartilharResumo;
   acts.append(sv,cp);
   box.append(top,people,acts);
 }
@@ -459,6 +464,40 @@ async function copiar(){
     let ok=false; try{ ok=document.execCommand('copy'); }catch(_){} ta.remove();
     toast(ok?'Resumo copiado':'Não deu para copiar neste aparelho');
   }
+}
+
+
+function applyTheme(theme){
+ document.documentElement.dataset.theme=theme;
+ $('themeToggle').textContent=theme==='dark'?'☀ Acender luz':'☾ Apagar luz';
+ $('themeToggle').setAttribute('aria-pressed',String(theme==='dark'));
+ document.querySelector('meta[name="theme-color"]').content=theme==='dark'?'#0D1726':'#EEF3F8';
+}
+applyTheme(load('celestrick.theme') || (matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'));
+$('themeToggle').onclick=()=>{const t=document.documentElement.dataset.theme==='dark'?'light':'dark';applyTheme(t);try{store('celestrick.theme',t)}catch(e){toast('Preferência não pôde ser salva')}};
+function downloadFile(file){const url=URL.createObjectURL(file);const a=document.createElement('a');a.href=url;a.download=file.name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);}
+async function shareFile(file){
+ if(navigator.share && navigator.canShare && navigator.canShare({files:[file]})){
+  try{await navigator.share({files:[file]});return;}catch(e){if(e.name==='AbortError')return;}
+ }
+ downloadFile(file);toast('Arquivo baixado. Anexe-o no WhatsApp ou outro aplicativo.');
+}
+$('sendPdf').onclick=()=>$('pdfInput').click();
+$('pdfInput').onchange=async()=>{const f=$('pdfInput').files[0];$('pdfInput').value='';if(!f)return;if(!/\.pdf$/i.test(f.name)&&f.type!=='application/pdf'){toast('Selecione um arquivo PDF');return;}const file=new File([f],f.name,{type:'application/pdf'});await shareFile(file);};
+async function compartilharResumo(){
+ const r=lastCalc;if(!r||!r.ok)return;const v=readForm(), id=$('mes').value||curMonth();
+ const c=document.createElement('canvas');c.width=1080;c.height=1540;const g=c.getContext('2d');
+ const rect=(x,y,w,h,color)=>{g.fillStyle=color;g.fillRect(x,y,w,h)};
+ const text=(t,x,y,size=30,color='#13233A',weight=400,align='left',max=960)=>{g.fillStyle=color;g.font=`${weight} ${size}px Arial`;g.textAlign=align;g.fillText(t,x,y,max)};
+ const row=(label,value,y)=>{text(label,64,y,27,'#5A6B80');text(value,1016,y,28,'#13233A',600,'right',480)};
+ rect(0,0,1080,1540,'#EEF3F8');rect(0,0,1080,235,'#13233A');
+ // Original Celestrick symbol, drawn locally so sharing works offline.
+ g.fillStyle='#F0A202';g.beginPath();[[112,32],[55,111],[91,111],[81,169],[145,82],[106,82]].forEach(([x,y],i)=>i?g.lineTo(x,y):g.moveTo(x,y));g.closePath();g.fill();g.fillStyle='#2E7DD1';g.beginPath();g.arc(151,50,10,0,Math.PI*2);g.fill();
+ text('Celestrick',185,100,56,'#FFFFFF',700);text('RESUMO DA CONTA DE LUZ',185,145,25,'#B9CBE0',600);text(monthName(id).toUpperCase(),64,207,32,'#FFB627',700);
+ rect(32,255,1016,350,'#FFFFFF');text('Total da conta',64,302,29,'#5A6B80');text(brl.format(r.total),64,373,62,'#13233A',700);row('Consumo total',n1.format(r.kwhTot)+' kWh',425);row('Leitura anterior / atual',n1.format(v.ant)+' / '+n1.format(v.atu)+' kWh',470);row('Preço médio do kWh','R$ '+n4.format(r.tarifa),515);row('Valor só da energia',brl.format(r.energia),560);
+ const person=(name,p,y,color)=>{rect(32,y,1016,380,'#FFFFFF');rect(32,y,9,380,color);text(name,64,y+48,35,'#13233A',700,'left',950);text(brl.format(p.total),64,y+108,53,'#13233A',700);row('Consumo',n1.format(p.kwh)+' kWh',y+157);row('Energia',brl.format(p.energia),y+201);row('COSIP (½)',brl.format(p.cosip),y+245);row(bandMode==='prop'?'Bandeira (consumo)':'Bandeira (½)',brl.format(p.band),y+289);row('Outros (½)',brl.format(p.outros),y+333);};
+ person(cfg.nomeMe,r.me,625,'#2E7DD1');person(cfg.nomeBro,r.bro,1025,'#F0A202');text('Resumo de divisão • não comprova pagamento',540,1460,25,'#5A6B80',400,'center');text('Celestrick',540,1500,25,'#13233A',700,'center');
+ try{const blob=await new Promise(resolve=>c.toBlob(resolve,'image/png'));if(!blob)throw Error();await shareFile(new File([blob],'Celestrick-'+id+'.png',{type:'image/png'}));}catch(e){toast('Não foi possível gerar a imagem. Tente novamente.');}
 }
 
 /* ---------- persistence ---------- */
@@ -575,7 +614,7 @@ function fmtData(iso){ const [y,m,d]=iso.split('-'); return d+'/'+m+'/'+y; }
 
 /* ---------- UI wiring ---------- */
 function showView(v){
-  ['calc','hist','cfg'].forEach(x=>{ const s=$('view-'+x); s.hidden = x!==v; if(x===v) s.style.display='flex'; $('tab-'+x).setAttribute('aria-selected', x===v); });
+  ['calc','hist','cfg'].forEach(x=>{ const s=$('view-'+x); s.hidden = x!==v; s.style.display=x===v?'flex':'none'; $('tab-'+x).setAttribute('aria-selected', x===v); });
 }
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>showView(b.dataset.view));
 function setBandMode(m){ bandMode=m; document.querySelectorAll('[data-band]').forEach(b=>b.setAttribute('aria-pressed', b.dataset.band===m)); }
