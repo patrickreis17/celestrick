@@ -1,4 +1,4 @@
-const C="celestrick-v3";
+const C="celestrick-v31";
 const ASSETS=["./","index.html","manifest.webmanifest","icon-180.webp","icon-192.webp","icon-512.webp"];
 self.addEventListener("install",e=>e.waitUntil(caches.open(C).then(c=>c.addAll(ASSETS)).then(()=>self.skipWaiting())));
 self.addEventListener("activate",e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith("celestrick-")&&k!==C).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));

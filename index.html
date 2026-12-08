@@ -170,9 +170,13 @@ footer{font-size:12px;color:var(--muted);text-align:center}
 
 [hidden]{display:none!important} nav{flex-wrap:wrap} nav button{min-width:85px}.hero{background:#13233A;color:#fff;border-radius:18px;padding:24px}.hero p{color:#c8d8eb}.hero h2{font-size:30px}.metric{background:var(--bg);border-radius:12px;padding:14px}.metric strong{display:block;font-size:25px}.toolinput{width:100%;padding:10px;border:1px solid var(--line);border-radius:9px;background:var(--bg)}.muted{color:var(--muted)}
 </style>
-</head><body>
+<style>#accountGate{max-width:720px;margin:20px auto}#accountGate input{width:100%;padding:12px;border:1px solid var(--line);border-radius:9px;background:var(--surface)}#accountGate form{display:grid;gap:10px}#accountGate [hidden]{display:none!important}#accountGate .btn{margin:3px 0}.wrap[hidden]{display:none!important}</style>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://js.hcaptcha.com/1/api.js?render=explicit" async defer></script></head><body>
+<section id="accountGate" class="panel"><div class="brand"><img src="icon-192.webp" width="48" height="48" alt=""><h1>Celestrick</h1></div><h2>Sua energia. Seu controle.</h2><p id="accountStatus" role="status">Controle, divida e economize. Experimente 72 horas após confirmar seu e-mail.</p><div id="authControls"><div class="row"><button class="btn primary" id="loginMode">Entrar</button><button class="btn" id="signupMode">Criar conta</button><button class="btn" id="demoMode">Ver demonstração</button></div><form id="authForm" hidden><input id="authName" placeholder="Seu nome" autocomplete="name" hidden><input id="authEmail" type="email" placeholder="Seu e-mail" autocomplete="email"><input id="authPass" type="password" placeholder="Senha (mínimo 8 caracteres)" autocomplete="current-password"><div id="captchaBox"></div><button class="btn primary" id="authSubmit">Entrar</button><button class="btn ghost" type="button" id="forgotMode">Esqueci minha senha</button></form></div><div class="row"><button class="btn" id="logout" hidden>Sair</button><button class="btn" id="backAuth" hidden>Voltar ao login</button><button class="btn" id="importOld" hidden>Importar histórico antigo deste aparelho</button></div><p class="muted">Conexão HTTPS · Cadastro com confirmação de e-mail. Aplicativo independente, sem vínculo com a Celesc. <a href="https://www.celesc.com.br/">Site oficial da Celesc</a></p></section>
 
-<div class="wrap">
+
+<div class="wrap" id="mainApp" hidden>
   <header>
     <div class="brand">
       <svg width="40" height="40" viewBox="0 0 40 40" aria-hidden="true">
@@ -192,9 +196,9 @@ footer{font-size:12px;color:var(--muted);text-align:center}
   <button role="tab" id="tab-tools" aria-selected="false" data-view="tools">Ferramentas</button></nav>
 
   <section id="view-home" hidden style="flex-direction:column;gap:16px">
-  <div class="hero"><small>CELESTRICK 3.0</small><h2>Sua conta de luz, dividida de forma justa.</h2><p>Controle, divida e economize. Experimente sem cadastro.</p><button class="btn primary" id="startCalc">Calcular minha conta</button></div>
+  <div class="hero"><small>CELESTRICK 3.1</small><h2>Sua conta de luz, dividida de forma justa.</h2><p>Controle, divida e economize. Experimente sem cadastro.</p><button class="btn primary" id="startCalc">Calcular minha conta</button></div>
   <div class="panel"><h2>Seu painel</h2><div id="dashMonth" class="muted"></div><div class="grid2"><div class="metric">Sua última conta<strong id="dashValue">—</strong></div><div class="metric">Seu consumo<strong id="dashKwh">—</strong></div><div class="metric">Em aberto (outra casa)<strong id="dashOpen">—</strong></div><div class="metric">Variação de consumo<strong id="dashChange">—</strong></div></div><button class="btn" id="goHistory">Ver histórico</button></div>
-  <div class="panel"><h2>Conheça o Celestrick</h2><p>Calculadora, histórico, comprovantes e ferramentas de economia disponíveis gratuitamente nesta versão.</p><p class="muted">Contas online e plano PRO estão em desenvolvimento. Nenhuma cobrança nesta versão.</p></div></section>
+  <div class="panel"><h2>Conheça o Celestrick</h2><p>Calculadora, histórico, comprovantes e ferramentas de economia.</p><p class="muted">O acesso é validado pela sua conta. Pagamentos ainda não disponíveis.</p></div></section>
   <section id="view-tools" hidden style="flex-direction:column;gap:16px">
   <div class="panel"><h2>Previsão da conta</h2><div class="grid2"><label>Dias decorridos<input class="toolinput" id="pd" type="number" min="1" value="15"></label><label>Dias do ciclo<input class="toolinput" id="pc" type="number" min="1" value="30"></label><label>Consumo até agora (kWh)<input class="toolinput" id="pk" type="number" min="0" value="90"></label><label>Tarifa (R$/kWh)<input class="toolinput" id="pt" type="number" min="0" step="0.01" value="0.95"></label><label>Taxas estimadas (R$)<input class="toolinput" id="pf" type="number" min="0" value="0"></label></div><div class="metric" id="prediction" aria-live="polite"></div><small class="muted">Estimativa considerando o mesmo ritmo de consumo.</small></div>
   <div class="panel"><h2>Simulador de aparelhos</h2><div class="grid2"><label>Aparelho<input class="toolinput" id="an" value="Chuveiro"></label><label>Potência (W)<input class="toolinput" id="aw" type="number" min="0" value="5500"></label><label>Horas por dia<input class="toolinput" id="ah" type="number" min="0" max="24" step="0.1" value="0.5"></label><label>Dias de uso<input class="toolinput" id="ad" type="number" min="0" max="31" value="30"></label><label>Tarifa (R$/kWh)<input class="toolinput" id="at" type="number" min="0" step="0.01" value="0.95"></label></div><div class="metric" id="appliance" aria-live="polite"></div><button class="btn primary" id="addAppliance">Adicionar aparelho</button><div id="applianceList"></div><strong id="applianceTotal"></strong></div></section>
@@ -308,7 +312,7 @@ footer{font-size:12px;color:var(--muted);text-align:center}
 <div class="toast" id="toast" role="status"></div>
 
 <script>
-(function(){
+window.startCelestrick = function(){
 const $ = id => document.getElementById(id);
 const brl = new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'});
 const n1 = new Intl.NumberFormat('pt-BR',{maximumFractionDigits:1});
@@ -338,8 +342,8 @@ function monthName(id){
 }
 function nextMonth(id){ const [y,m]=id.split('-').map(Number); const d=new Date(y,m,1); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'); }
 function toast(msg){ const t=$('toast'); t.textContent=msg; t.classList.add('show'); clearTimeout(toast._t); toast._t=setTimeout(()=>t.classList.remove('show'),2600); }
-function store(k,v){ localStorage.setItem(k, JSON.stringify(v)); }
-function load(k){ try{ const v=localStorage.getItem(k); return v?JSON.parse(v):null; }catch(e){ return null; } }
+function store(k,v){ if(window.demoAccess)return; localStorage.setItem(window.accountPrefix+k, JSON.stringify(v)); }
+function load(k){ try{ const v=window.demoAccess?null:localStorage.getItem(window.accountPrefix+k); return v?JSON.parse(v):null; }catch(e){ return null; } }
 
 /* ---------- form ---------- */
 function setForm(vals){ FIELDS.forEach(f=>{ $(f).value = vals[f] ?? ''; }); }
@@ -669,7 +673,20 @@ function fallbackLocal(){
 }
 $('nomeMe').value=cfg.nomeMe; $('nomeBro').value=cfg.nomeBro;
 showView('home');
-})();
+};
 </script>
+<script>
+(()=>{const $=id=>document.getElementById(id), status=$('accountStatus'), app=$('mainApp'); let client, mode='login', widget=null, started=false, recovery=location.hash.includes('type=recovery')||location.hash.includes('type=invite'), busy=false, timer=null;
+const redirect='https://patrickreis17.github.io/celestrick/';
+function msg(t){status.textContent=t} function lock(){app.hidden=true;}
+function captcha(){if(widget!==null)return; if(window.hcaptcha){widget=hcaptcha.render('captchaBox',{sitekey:'923e17ca-88b0-493e-96ee-7f764eaaca16'});}else setTimeout(captcha,400);}
+function form(m){mode=m;$('authForm').hidden=false;$('authName').hidden=m!=='signup';$('authEmail').hidden=m==='recovery';$('authPass').hidden=m==='forgot';$('authPass').autocomplete=m==='login'?'current-password':'new-password';$('authSubmit').textContent={login:'Entrar',signup:'Criar conta',forgot:'Enviar link',recovery:'Salvar nova senha'}[m];$('forgotMode').hidden=m==='recovery';$('captchaBox').hidden=m==='recovery';if(m!=='recovery')captcha();}
+function start(demo,uid){if(started){location.reload();return;}started=true;window.demoAccess=demo;window.accountPrefix=demo?'demo:':'user:'+uid+':';window.startCelestrick();app.hidden=false;$('authControls').hidden=true;$('backAuth').hidden=!demo;$('logout').hidden=demo;$('importOld').hidden=demo||!localStorage.getItem('celestrick.hist');if(demo){const restrict=()=>{app.querySelectorAll('input,select,textarea,button').forEach(e=>{if(!e.closest('nav')&&!['themeToggle','startCalc','goHistory'].includes(e.id))e.disabled=true;});};restrict();new MutationObserver(restrict).observe(app,{childList:true,subtree:true});msg('Demonstração: dados fictícios, somente visualização.');}}
+async function check(){if(recovery)return;const {data:{session}}=await client.auth.getSession();if(!session){lock();return;}const {data,error}=await client.rpc('verificar_acesso');if(error){lock();msg('Não foi possível verificar o acesso. Recarregue e tente novamente.');return;}$('logout').hidden=false;if(!['pro','teste'].includes(data)){lock();$('authControls').hidden=true;msg(data==='email_pendente'?'Confirme seu e-mail.':'Seu teste terminou. PRO anual: R$ 29,90 (pagamento ainda em preparação). Seus registros locais permanecem salvos.');return;}if(!started)start(false,session.user.id);else if(window.demoAccess){location.reload();return;}app.hidden=false;const {data:p}=await client.from('profiles').select('teste_fim,cortesia,pro_ate').eq('id',session.user.id).single();if(data==='pro')msg(p?.cortesia?'PRO vitalício · sem cobrança':'Celestrick PRO ativo');else{const mins=Math.max(0,Math.ceil((Date.parse(p?.teste_fim)-Date.now())/60000));msg('Teste gratuito · '+Math.floor(mins/60)+'h '+mins%60+'min restantes');} }
+$('demoMode').onclick=()=>start(true,'');$('backAuth').onclick=()=>location.reload();$('loginMode').onclick=()=>form('login');$('signupMode').onclick=()=>form('signup');$('forgotMode').onclick=()=>form('forgot');$('logout').onclick=async()=>{lock();await client.auth.signOut();location.reload();};$('importOld').onclick=()=>{if(!confirm('Importar os registros antigos deste aparelho para esta conta? Os originais serão mantidos.'))return;for(const k of ['celestrick.hist','celestrick.cfg','celestrick.appliances']){const v=localStorage.getItem(k);if(v&&!localStorage.getItem(window.accountPrefix+k))localStorage.setItem(window.accountPrefix+k,v);}location.reload();};
+if(!window.supabase){msg('Conexão indisponível. Verifique a internet.');return;}client=supabase.createClient('https://iancmvtbrokkvveedhcp.supabase.co','sb_publishable_H5oxKT9KKHsmBkYCEi67nw_8iCy3JXS');
+$('authForm').onsubmit=async e=>{e.preventDefault();if(busy)return;busy=true;$('authSubmit').disabled=true;try{const email=$('authEmail').value.trim(),password=$('authPass').value,token=widget===null?'':hcaptcha.getResponse(widget);if(mode!=='recovery'&&!token)throw Error('Complete a verificação de segurança.');if(mode!=='forgot'&&password.length<8)throw Error('Use uma senha com pelo menos 8 caracteres.');let r;if(mode==='signup')r=await client.auth.signUp({email,password,options:{data:{nome:$('authName').value},emailRedirectTo:redirect,captchaToken:token}});if(mode==='login')r=await client.auth.signInWithPassword({email,password,options:{captchaToken:token}});if(mode==='forgot')r=await client.auth.resetPasswordForEmail(email,{redirectTo:redirect,captchaToken:token});if(mode==='recovery')r=await client.auth.updateUser({password});if(r.error)throw r.error;if(mode==='signup')msg('Confira sua caixa de entrada e confirme seu e-mail.');else if(mode==='forgot')msg('Se a conta existir, você receberá um link.');else if(mode==='recovery'){recovery=false;history.replaceState(null,'',location.pathname);$('authForm').hidden=true;await check();}else await check();}catch(err){msg(err.message||'Não foi possível concluir.');}finally{busy=false;$('authSubmit').disabled=false;if(widget!==null)hcaptcha.reset(widget);}};
+client.auth.onAuthStateChange((event)=>{if(event==='PASSWORD_RECOVERY'){recovery=true;lock();form('recovery');}else if(event==='SIGNED_OUT'){lock();}else if(event==='SIGNED_IN'&&!recovery)setTimeout(check,0);});if(recovery)form('recovery');else check();timer=setInterval(()=>{if(!window.demoAccess&&!recovery)check().catch(()=>lock());},30000);
+})();</script>
 <script>if("serviceWorker" in navigator){addEventListener("load",()=>navigator.serviceWorker.register("sw.js").catch(()=>{}));}</script>
 </body></html>
