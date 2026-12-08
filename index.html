@@ -167,6 +167,8 @@ input[type="month"]{border:1.5px solid var(--line);background:var(--bg);border-r
 @keyframes sp{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 footer{font-size:12px;color:var(--muted);text-align:center}
+
+[hidden]{display:none!important} nav{flex-wrap:wrap} nav button{min-width:85px}.hero{background:#13233A;color:#fff;border-radius:18px;padding:24px}.hero p{color:#c8d8eb}.hero h2{font-size:30px}.metric{background:var(--bg);border-radius:12px;padding:14px}.metric strong{display:block;font-size:25px}.toolinput{width:100%;padding:10px;border:1px solid var(--line);border-radius:9px;background:var(--bg)}.muted{color:var(--muted)}
 </style>
 </head><body>
 
@@ -178,17 +180,24 @@ footer{font-size:12px;color:var(--muted);text-align:center}
         <path d="M22.5 6 11 22.5h7.5L16.5 34 29 16.5h-7.6z" fill="var(--amber)"/>
         <circle cx="30.5" cy="9.5" r="2" fill="var(--sky)"/>
       </svg>
-      <div><h1>Celes<span>trick</span></h1><small>A conta de luz dividida entre irmãos</small></div>
+      <div><h1>Celes<span>trick</span></h1><small>Sua energia. Seu controle.</small></div>
     </div>
     <div class="header-tools"><button class="btn" id="themeToggle" type="button">Apagar luz</button><div class="sync" id="sync"><i class="dot" id="syncDot"></i><span id="syncTxt">Conectando…</span></div></div>
   </header>
 
-  <nav role="tablist">
+  <nav role="tablist"><button role="tab" id="tab-home" aria-selected="false" data-view="home">Início</button>
     <button role="tab" id="tab-calc" aria-selected="true" data-view="calc">Calcular</button>
     <button role="tab" id="tab-hist" aria-selected="false" data-view="hist">Histórico</button>
     <button role="tab" id="tab-cfg" aria-selected="false" data-view="cfg">Ajustes</button>
-  </nav>
+  <button role="tab" id="tab-tools" aria-selected="false" data-view="tools">Ferramentas</button></nav>
 
+  <section id="view-home" hidden style="flex-direction:column;gap:16px">
+  <div class="hero"><small>CELESTRICK 3.0</small><h2>Sua conta de luz, dividida de forma justa.</h2><p>Controle, divida e economize. Experimente sem cadastro.</p><button class="btn primary" id="startCalc">Calcular minha conta</button></div>
+  <div class="panel"><h2>Seu painel</h2><div id="dashMonth" class="muted"></div><div class="grid2"><div class="metric">Sua última conta<strong id="dashValue">—</strong></div><div class="metric">Seu consumo<strong id="dashKwh">—</strong></div><div class="metric">Em aberto (outra casa)<strong id="dashOpen">—</strong></div><div class="metric">Variação de consumo<strong id="dashChange">—</strong></div></div><button class="btn" id="goHistory">Ver histórico</button></div>
+  <div class="panel"><h2>Conheça o Celestrick</h2><p>Calculadora, histórico, comprovantes e ferramentas de economia disponíveis gratuitamente nesta versão.</p><p class="muted">Contas online e plano PRO estão em desenvolvimento. Nenhuma cobrança nesta versão.</p></div></section>
+  <section id="view-tools" hidden style="flex-direction:column;gap:16px">
+  <div class="panel"><h2>Previsão da conta</h2><div class="grid2"><label>Dias decorridos<input class="toolinput" id="pd" type="number" min="1" value="15"></label><label>Dias do ciclo<input class="toolinput" id="pc" type="number" min="1" value="30"></label><label>Consumo até agora (kWh)<input class="toolinput" id="pk" type="number" min="0" value="90"></label><label>Tarifa (R$/kWh)<input class="toolinput" id="pt" type="number" min="0" step="0.01" value="0.95"></label><label>Taxas estimadas (R$)<input class="toolinput" id="pf" type="number" min="0" value="0"></label></div><div class="metric" id="prediction" aria-live="polite"></div><small class="muted">Estimativa considerando o mesmo ritmo de consumo.</small></div>
+  <div class="panel"><h2>Simulador de aparelhos</h2><div class="grid2"><label>Aparelho<input class="toolinput" id="an" value="Chuveiro"></label><label>Potência (W)<input class="toolinput" id="aw" type="number" min="0" value="5500"></label><label>Horas por dia<input class="toolinput" id="ah" type="number" min="0" max="24" step="0.1" value="0.5"></label><label>Dias de uso<input class="toolinput" id="ad" type="number" min="0" max="31" value="30"></label><label>Tarifa (R$/kWh)<input class="toolinput" id="at" type="number" min="0" step="0.01" value="0.95"></label></div><div class="metric" id="appliance" aria-live="polite"></div><button class="btn primary" id="addAppliance">Adicionar aparelho</button><div id="applianceList"></div><strong id="applianceTotal"></strong></div></section>
   <!-- CALC -->
   <section id="view-calc" style="display:flex;flex-direction:column;gap:20px">
     <div class="notice ex" id="exNote"><span>Estes são valores de exemplo. Troque pelos números do seu talão e do seu relógio.</span><button id="clearEx" type="button">Limpar exemplo</button></div>
@@ -294,7 +303,7 @@ footer{font-size:12px;color:var(--muted);text-align:center}
     </div>
   </section>
 
-  <footer>Celestrick · os dados ficam salvos só neste aparelho</footer>
+  <footer>Celestrick 3.0 · · os dados ficam salvos só neste aparelho</footer>
 </div>
 <div class="toast" id="toast" role="status"></div>
 
@@ -610,11 +619,19 @@ function renderHist(){
 }
 
 let vencimento = '';
+function dashboard(){const hs=historico.slice().sort((a,b)=>b.id.localeCompare(a.id));const h=hs[0], prev=hs[1];$('dashMonth').textContent=h?monthName(h.id):'Nenhuma conta salva';$('dashValue').textContent=h?brl.format(h.meuValor):'—';$('dashKwh').textContent=h?n1.format(h.meuKwh)+' kWh':'—';$('dashOpen').textContent=brl.format(hs.filter(x=>!x.pago).reduce((a,x)=>a+(x.irmaoValor||0),0));$('dashChange').textContent=h&&prev&&prev.meuKwh>0?n1.format((h.meuKwh/prev.meuKwh-1)*100)+'%':'—';}
+$('startCalc').onclick=()=>showView('calc');$('goHistory').onclick=()=>showView('hist');
+const number=id=>$(id).value.trim()===''?NaN:Number($(id).value);
+function prediction(){const [d,c,k,t,f]=['pd','pc','pk','pt','pf'].map(number);$('prediction').textContent=[d,c,k,t,f].every(Number.isFinite)&&d>0&&c>=d&&k>=0&&t>=0&&f>=0?n1.format(k/d*c)+' kWh · '+brl.format(k/d*c*t+f):'Confira os valores e os dias do ciclo.';}
+let appliances=load('celestrick.appliances')||[];
+function appliance(){const [w,h,d,t]=['aw','ah','ad','at'].map(number);if(![w,h,d,t].every(Number.isFinite)||w<0||h<0||h>24||d<0||d>31||t<0){$('appliance').textContent='Confira os valores.';return null;}const kwh=w*h*d/1000;const item={name:$('an').value.trim()||'Aparelho',kwh,cost:kwh*t};$('appliance').textContent=n1.format(kwh)+' kWh · '+brl.format(item.cost);return item;}
+function listAppliances(){const box=$('applianceList');box.textContent='';appliances.forEach((a,i)=>{const row=line(a.name,n1.format(a.kwh)+' kWh · '+brl.format(a.cost));const b=document.createElement('button');b.className='btn';b.textContent='Remover';b.onclick=()=>{appliances.splice(i,1);store('celestrick.appliances',appliances);listAppliances();};row.append(b);box.append(row);});$('applianceTotal').textContent='Total estimado: '+brl.format(appliances.reduce((a,x)=>a+x.cost,0));}
+['pd','pc','pk','pt','pf'].forEach(id=>$(id).oninput=prediction);['aw','ah','ad','at'].forEach(id=>$(id).oninput=appliance);$('addAppliance').onclick=()=>{const a=appliance();if(a){appliances.push(a);store('celestrick.appliances',appliances);listAppliances();}};prediction();appliance();listAppliances();
 function fmtData(iso){ const [y,m,d]=iso.split('-'); return d+'/'+m+'/'+y; }
 
 /* ---------- UI wiring ---------- */
-function showView(v){
-  ['calc','hist','cfg'].forEach(x=>{ const s=$('view-'+x); s.hidden = x!==v; s.style.display=x===v?'flex':'none'; $('tab-'+x).setAttribute('aria-selected', x===v); });
+function showView(v){ if(v==='home') dashboard();
+  ['home','calc','hist','cfg','tools'].forEach(x=>{ const s=$('view-'+x); s.hidden = x!==v; s.style.display=x===v?'flex':'none'; $('tab-'+x).setAttribute('aria-selected', x===v); });
 }
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>showView(b.dataset.view));
 function setBandMode(m){ bandMode=m; document.querySelectorAll('[data-band]').forEach(b=>b.setAttribute('aria-pressed', b.dataset.band===m)); }
@@ -651,6 +668,7 @@ function fallbackLocal(){
   applyHist(load('celestrick.hist')||[]);
 }
 $('nomeMe').value=cfg.nomeMe; $('nomeBro').value=cfg.nomeBro;
+showView('home');
 })();
 </script>
 <script>if("serviceWorker" in navigator){addEventListener("load",()=>navigator.serviceWorker.register("sw.js").catch(()=>{}));}</script>

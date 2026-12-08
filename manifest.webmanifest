@@ -1,7 +1,7 @@
 {
   "name": "Celestrick",
   "short_name": "Celestrick",
-  "description": "A conta de luz dividida entre irmãos",
+  "description": "Sua energia. Seu controle.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
