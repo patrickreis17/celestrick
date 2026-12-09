@@ -1,0 +1,460 @@
+/* Celestrick 3.2 — interface, navegação e ferramentas. */
+(() => {
+  'use strict';
+  const C = window.CelestrickCore;
+  const $ = id => document.getElementById(id);
+  const fmt = value => C.money.format(Number(value) || 0);
+  const num = value => C.decimal.format(Number(value) || 0);
+  const esc = C.esc;
+  const icon = (name, cls = '') => `<svg class="icon ${cls}" aria-hidden="true"><use href="#i-${name}"></use></svg>`;
+  const btn = (label, action, symbol, cls = 'secondary', attrs = '') => `<button type="button" class="button ${cls}" data-action="${action}" ${attrs}>${symbol ? icon(symbol) : ''}${label}</button>`;
+  const linkView = (label, view, symbol, cls = 'secondary') => `<button type="button" class="button ${cls}" data-go="${view}">${symbol ? icon(symbol) : ''}${label}</button>`;
+  const safeDate = iso => /^\d{4}-\d{2}-\d{2}$/.test(iso || '') ? iso.split('-').reverse().join('/') : 'Sem vencimento';
+  const empty = (title, text, action = '') => `<div class="empty-state"><span class="empty-icon">${icon('zap')}</span><h3>${title}</h3><p>${text}</p>${action}</div>`;
+  const accessLabel = snap => snap?.access === 'pro' ? (snap.profile?.cortesia ? 'PRO vitalício · sem cobrança' : 'Celestrick PRO ativo') : snap?.access === 'teste' ? 'Teste gratuito · 72 horas' : snap?.access === 'expirado' ? 'Teste encerrado' : 'Acesso em verificação';
+  const namesOf = record => ({ nomeMe: record?.nomeMe || '', nomeBro: record?.nomeBro || '' });
+  const state = { demo: false, snap: null, uid: null, prefix: '', view: 'home', cfg: { nomeMe: '', nomeBro: '', bandMode: 'meio', goal: '' }, history: [], appliances: [], draft: {}, result: null, loaded: false, dataError: '', filter: 'all', query: '', analyticsTab: 'overview', chartMonths: 6, chartMetric: 'kwh', selectedMonth: '', pendingCheckout: null, payments: [], paymentsError: '', paymentBusy: false, checkingPayments: false, demoTip: '', dirty: false };
+  let toastTimer, draftTimer, lastFocused, installPrompt = null, registration = null, updateWaiting = null, applyingUpdate = false;
+  let confirmResolver = null, paymentEpoch = 0, checkoutEpoch = 0;
+  const active = () => !state.demo && ['pro', 'teste'].includes(state.snap?.access) && state.snap?.phase === 'authenticated';
+  const writable = () => active() && !state.dataError;
+  function toast(message) { const node = $('toast'); node.textContent = message; node.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => node.classList.remove('show'), 5000); }
+  function confirmAction({ title, text, confirm = 'Confirmar', danger = false, iconName = 'info' }) {
+    if (confirmResolver) return Promise.resolve(false);
+    const dialog = $('confirmDialog'); lastFocused = document.activeElement;
+    $('dialogTitle').textContent = title; $('dialogText').textContent = text;
+    $('dialogIcon').innerHTML = icon(iconName); $('dialogConfirm').textContent = confirm;
+    $('dialogConfirm').className = 'button ' + (danger ? 'danger' : 'primary');
+    return new Promise(resolve => { confirmResolver = resolve; dialog.showModal(); $('dialogCancel').focus(); });
+  }
+  function closeConfirm(value) { if (!confirmResolver) return; const done = confirmResolver; confirmResolver = null; $('confirmDialog').close(); done(value); if (lastFocused?.isConnected) lastFocused.focus(); }
+  function save(key, value) { if (state.demo) throw Error('A demonstração usa apenas dados fictícios. Crie sua conta para salvar.'); C.writeJson(localStorage, state.prefix + key, value); }
+  function replaceData(entries) {
+    const previous = entries.map(([key]) => [state.prefix + key, localStorage.getItem(state.prefix + key)]);
+    try { entries.forEach(([key,value]) => save(key,value)); }
+    catch (error) {
+      try {
+        previous.forEach(([key]) => localStorage.removeItem(key));
+        previous.forEach(([key,value]) => { if(value !== null) localStorage.setItem(key,value); });
+      } catch { state.dataError = 'A restauração não pôde terminar. Exporte seus dados para revisão antes de continuar.'; }
+      throw error;
+    }
+  }
+  function requireWrite() { if (writable()) return true; toast(state.demo ? 'Esta é uma demonstração. Crie sua conta para usar seus dados.' : 'Precisamos confirmar um acesso ativo para fazer esta alteração. Seus registros continuam disponíveis para consulta.'); return false; }
+  function freshDraft() {
+    const month = C.currentMonth();
+    const last = state.history.filter(row => row.id < month).sort((a, b) => b.id.localeCompare(a.id))[0];
+    return { mes: month, ant: last ? C.localNumber(last.leituraAtual) : '', atu: '', kwhTot: '', vTot: '', cosip: '', band: '', outros: '', bandMode: state.cfg.bandMode || 'meio', vencimento: '' };
+  }
+  function loadData(uid) {
+    state.prefix = 'user:' + uid + ':'; state.uid = uid; state.dataError = ''; state.result = null; state.pendingCheckout = null; state.payments = []; state.paymentsError = ''; state.paymentBusy = false; state.checkingPayments = false;
+    state.cfg={nomeMe:'',nomeBro:'',bandMode:'meio',goal:''};state.draft={};state.dirty=false;state.history=[];state.appliances=[];
+    try {
+      const storedCfg = C.readJson(localStorage, state.prefix + 'celestrick.cfg', {});
+      state.cfg = { nomeMe: C.cleanName(storedCfg.nomeMe), nomeBro: C.cleanName(storedCfg.nomeBro), bandMode: storedCfg.bandMode === 'prop' ? 'prop' : 'meio', goal: storedCfg.goal || '' };
+      const rawHistory = C.readJson(localStorage, state.prefix + 'celestrick.hist', []);
+      state.history = C.normalizeHistory(rawHistory, state.cfg);
+      const apps = C.readJson(localStorage, state.prefix + 'celestrick.appliances', []);
+      if (!Array.isArray(apps)) throw Error('A lista de aparelhos precisa ser revisada. Seus dados foram preservados.');
+      if (apps.some(item => !item || !Number.isFinite(item.kwh) || item.kwh < 0 || !Number.isFinite(item.cost) || item.cost < 0)) throw Error('Há um aparelho salvo que precisa ser revisado. Exporte uma cópia para conservar todos os dados.');
+      state.appliances = apps.map((item, i) => ({ ...item, id: String(item.id || 'anterior-' + i), name: C.cleanName(item.name) || 'Aparelho salvo' }));
+      state.pendingCheckout = C.readJson(localStorage, state.prefix + 'celestrick.checkout', null);
+      state.draft = { ...freshDraft(), ...C.readJson(localStorage, state.prefix + 'celestrick.draft', {}) };
+      if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(state.draft.mes)) state.draft.mes = C.currentMonth();
+    } catch (error) { state.dataError = error.message; state.history = []; state.appliances = []; state.draft = freshDraft(); }
+    state.loaded = true; state.selectedMonth = ''; state.filter = 'all'; state.query = ''; state.view = 'home';
+    try { const theme = localStorage.getItem(state.prefix + 'celestrick.theme'); if (theme) applyTheme(JSON.parse(theme), false); } catch {}
+  }
+  function makeDemo() {
+    state.demo = true; state.uid = null; state.prefix = ''; state.dataError = ''; state.loaded = true; state.view = 'home';
+    state.cfg = { nomeMe: 'Ana', nomeBro: 'Lucas', bandMode: 'meio', goal: 200 };
+    let reading = 11400;
+    state.history = [220, 198, 240, 212, 205, 180].map((kwh, i) => {
+      const raw = { mes: C.shiftMonth(C.currentMonth(), i - 5), ant: reading, atu: reading + kwh, kwhTot: kwh + 230, vTot: (kwh + 230) * .83 + 50.5, cosip: 32.1, band: 18.4, outros: 0, bandMode: 'meio' };
+      reading += kwh; const record = C.recordFromResult(C.calculate(raw, state.cfg)); record.pago = i < 5; return record;
+    }).sort((a,b) => b.id.localeCompare(a.id));
+    state.draft = C.draftFromRecord(state.history[0]); state.result = C.calculate(state.draft, state.cfg);
+    state.appliances = [{ id:'demo-1', name:'Chuveiro', kwh:82.5,cost:78.38 },{id:'demo-2',name:'Ventilador',kwh:16.8,cost:15.96},{id:'demo-3',name:'Lâmpada LED',kwh:1.35,cost:1.28}];
+    $('landing').hidden = true; $('authPanel').hidden = true; $('workspace').hidden = false;
+    updateAccount(); render(); window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+  function updateAccount() {
+    const snap = state.snap || {}, user = snap.user;
+    $('demoBanner').hidden = !state.demo;
+    $('accountFooter').hidden = false;
+    $('footerName').textContent = state.demo ? 'Modo demonstração' : C.cleanName(snap.profile?.nome || user?.user_metadata?.nome) || 'Minha conta';
+    $('footerEmail').textContent = state.demo ? 'Dados fictícios. Nada é salvo neste modo.' : user?.email || '';
+    $('footerPlan').textContent = state.demo ? 'Conheça antes de criar sua conta' : accessLabel(snap);
+    $('logoutBtn').hidden = state.demo; $('backToLanding').hidden = !state.demo;
+    $('accessBadge').textContent = state.demo ? 'DEMONSTRAÇÃO' : snap.access === 'pro' ? 'PRO' : snap.access === 'teste' ? '72H GRÁTIS' : 'CONSULTA';
+    $('accessBadge').className = 'badge ' + (snap.access === 'pro' ? 'success' : 'warning');
+    const notice = $('accessNotice');
+    notice.hidden = state.demo || (active() && !state.dataError);
+    if (!notice.hidden) notice.innerHTML = `<div>${icon('info')}<strong>${state.dataError ? 'Seus dados precisam de atenção' : snap.access === 'expirado' ? 'Seu período de teste terminou' : 'Não foi possível confirmar seu acesso'}</strong><p>${esc(state.dataError || 'Seu histórico continua disponível para consulta e exportação. Novos cálculos e alterações precisam de acesso ativo.')}</p></div>${btn('Ver meu perfil', 'profile', 'user', 'secondary small')}${btn('Tentar novamente', 'refresh-access', 'refresh', 'ghost small')}`;
+    updateConnectivity();
+  }
+  function onAuthState(snapshot) {
+    if (state.uid && state.uid !== snapshot.user?.id) { closeConfirm(false); clearTimeout(draftTimer); ++paymentEpoch; ++checkoutEpoch; }
+    state.snap = snapshot;
+    if (snapshot.phase === 'loading' && !state.demo) { $('workspace').hidden = true; return; }
+    if (snapshot.phase === 'error' && !snapshot.user && !state.demo) { $('workspace').hidden = true; if ($('authPanel').hidden) $('landing').hidden = false; toast(snapshot.error || 'Confira sua conexão e entre novamente.'); return; }
+    if (snapshot.phase === 'recovery') { state.demo = false; $('workspace').hidden = true; $('landing').hidden = true; $('authPanel').hidden = false; return; }
+    if (snapshot.phase === 'authenticated' || (snapshot.phase === 'error' && snapshot.user)) {
+      const accountChanged = state.uid !== snapshot.user.id || !state.loaded;
+      state.demo = false; if (accountChanged) loadData(snapshot.user.id);
+      $('landing').hidden = true; $('authPanel').hidden = true; $('workspace').hidden = false;
+      if (new URLSearchParams(location.search).has('pagamento')) state.view = 'profile';
+      updateAccount();
+      // A revalidação não deve apagar um formulário em edição.
+      if (accountChanged || !document.activeElement?.closest('#viewRoot form') || state.dataError || !active()) render();
+      else updateCountdown();
+      return;
+    }
+    if (snapshot.phase === 'anonymous' && !state.demo) {
+      if (state.uid) { state.uid = null; state.loaded = false; state.history = []; state.appliances = []; state.result = null; }
+      $('workspace').hidden = true;
+      if ($('authPanel').hidden) $('landing').hidden = false;
+    }
+  }
+  function go(view, options = {}) {
+    if (!['home','history','calc','analytics','profile'].includes(view)) return;
+    state.view = view; render();
+    if (options.scroll !== false) window.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    $('pageHeading').focus({ preventScroll: true });
+  }
+  function nameForm() {
+    return `<section class="card name-card"><div class="card-head"><div><span class="eyebrow">A divisão começa por aqui</span><h2 class="card-title">Quem divide a conta?</h2></div><span class="metric-icon">${icon('user')}</span></div><p class="muted text-small">Cadastre as duas pessoas. A primeira usa o medidor individual; a segunda fica com o consumo restante.</p><form data-name-form class="name-form"><div class="form-grid"><label class="field">Pessoa do medidor individual<input name="nomeMe" maxlength="40" autocomplete="off" placeholder="Digite o nome" value="${esc(state.cfg.nomeMe)}" required ${!writable()?'disabled':''}></label><label class="field">Outra pessoa<input name="nomeBro" maxlength="40" autocomplete="off" placeholder="Digite o nome" value="${esc(state.cfg.nomeBro)}" required ${!writable()?'disabled':''}></label></div><button class="button ${C.hasNames(state.cfg)?'secondary':'primary'}" ${!writable()?'disabled':''}>${icon('check')}${C.hasNames(state.cfg)?'Salvar nomes':'Adicionar pessoas'}</button><p class="hint">${C.hasNames(state.cfg)?'Mudar esses nomes não altera os nomes dos meses já salvos.':'O cálculo será liberado depois de salvar os dois nomes.'}</p></form></section>`;
+  }
+  function chart(history, months = 6, metric = 'kwh', end = C.currentMonth()) {
+    const series = C.series(history, months, end), values = series.map(item => metric === 'kwh' ? item.kwh : item.value), max = Math.max(...values, 1);
+    const chosen = series.find(item => item.id === state.selectedMonth) || series[series.length - 1];
+    const total = series.reduce((sum, item) => sum + (metric === 'kwh' ? item.kwh : item.value), 0);
+    const display = item => metric === 'kwh' ? num(item.kwh) + ' kWh' : fmt(item.value);
+    return `<div class="chart-summary"><div><strong>${metric === 'kwh'?num(total)+' <small>kWh</small>':fmt(total)}</strong><span class="muted text-small">somados no período · parte do medidor individual</span></div><span class="chip">${months} meses</span></div><div class="chart-wrap"><div class="chart-guides" aria-hidden="true"><i></i><i></i><i></i><i></i></div><div class="chart-bars" style="--columns:${months}">${series.map((item,i) => `<button type="button" class="chart-column ${item.exists?'has-data':'no-data'} ${item.id===chosen.id?'is-selected':''}" data-chart="${item.id}" aria-label="${esc(C.monthName(item.id))}: ${item.exists?display(item):'sem registro'}" aria-pressed="${item.id===chosen.id}"><span class="chart-value">${item.exists? (metric==='kwh'?num(item.kwh):fmt(item.value)):'—'}</span><span class="chart-slot"><span class="chart-bar" style="height:${item.exists&&values[i]>0?Math.max(2,values[i]/max*100):0}%;--bar-i:${i}"></span></span><span class="chart-label">${esc(item.label)}</span></button>`).join('')}</div></div><div class="chart-detail" id="chartDetail"><span>${C.monthName(chosen.id)}</span><strong>${chosen.exists?display(chosen):'0 · Sem registro'}</strong></div><p class="hint">${history.length?'Toque em um mês para ver os valores. Meses sem registro não entram na média.':'Seu gráfico começa em zero. Salve o primeiro cálculo para acompanhar sua evolução.'}</p>`;
+  }
+  function home() {
+    const now = C.currentMonth(), latest = state.history.find(row => row.id === now) || state.history[0];
+    const previous = latest ? state.history.find(row => row.id === C.shiftMonth(latest.id, -1)) : null;
+    const change = previous && previous.meuKwh > 0 ? (latest.meuKwh / previous.meuKwh - 1) * 100 : null;
+    const due = state.history.filter(row => !row.pago), outstanding = due.reduce((sum,row)=>sum+row.irmaoValor,0);
+    const greeting = state.demo ? 'Ana' : C.cleanName(state.snap?.profile?.nome || state.snap?.user?.user_metadata?.nome).split(' ')[0];
+    $('pageHeading').textContent = greeting ? `Olá, ${greeting}.` : 'Boas-vindas ao Celestrick.';
+    $('pageSubtitle').textContent = 'Sua energia em dia. Sua divisão sem complicação.';
+    return `<div class="view-stack"><section class="hero-card"><div class="hero-copy"><span class="eyebrow">${latest?esc(C.monthName(latest.id)):'Seu ponto de partida'}</span><h2>${latest?'Mais clareza.<br>Menos contas na cabeça.':'Cada kWh conta.<br>Comece pelo primeiro.'}</h2><p>${latest?'Acompanhe o consumo, organize os repasses e saiba quanto cada pessoa deve pagar.':'Adicione quem divide a conta e registre seu consumo. O resto fica organizado aqui.'}</p>${linkView(latest?'Fazer novo cálculo':'Calcular minha conta','calc','arrow-right','primary')}</div><div class="hero-stat"><div class="energy-orbit" aria-hidden="true"><span>${icon('zap')}</span></div><span class="stat-label">${latest?'Sua parte na última conta':'Sua parte na conta'}</span><strong>${fmt(latest?.meuValor)}</strong><span class="text-small">${latest?num(latest.meuKwh)+' kWh registrados':'0 kWh · Nenhum registro ainda'}</span></div></section><section class="stat-grid"><article class="stat-card"><span class="metric-icon blue">${icon('zap')}</span><span class="stat-label">Seu consumo</span><strong class="stat-value">${num(latest?.meuKwh)} <small>kWh</small></strong><span class="stat-caption">${latest?esc(C.monthName(latest.id,true))+' · medidor individual':'Comece salvando um cálculo'}</span></article><article class="stat-card"><span class="metric-icon">${icon('wallet')}</span><span class="stat-label">Total da conta</span><strong class="stat-value">${fmt(latest?.valorTotal)}</strong><span class="stat-caption">${latest?'Valor da fatura registrada':'Nenhuma fatura cadastrada'}</span></article><article class="stat-card"><span class="metric-icon ${due.length?'amber':'green'}">${icon('clock')}</span><span class="stat-label">Repasses pendentes</span><strong class="stat-value">${fmt(outstanding)}</strong><span class="stat-caption">${due.length?due.length+' registro(s) em aberto':'Nenhum repasse pendente'}</span></article><article class="stat-card"><span class="metric-icon green">${icon('trend')}</span><span class="stat-label">Variação de consumo</span><strong class="stat-value">${change===null?'0%':(change>0?'+':'')+num(change)+'%'}</strong><span class="stat-caption">${change===null?'Aguardando dois meses consecutivos':'Em relação ao mês anterior'}</span></article></section><div class="page-grid"><section class="card"><div class="card-head"><div><span class="eyebrow">Sua energia ao longo do tempo</span><h2 class="card-title">Seu consumo nos últimos meses</h2></div>${linkView('Análises','analytics','arrow-right','ghost small')}</div>${chart(state.history)}</section><section class="card next-action"><div class="card-head"><h2 class="card-title">Tudo no seu ritmo</h2>${icon('target')}</div><div class="progress-orbit"><strong>${state.history.length}<small>/ 50</small></strong><span>registros salvos</span></div><p class="muted">${state.history.length>=50?'Seu histórico chegou ao limite. Exporte uma cópia e escolha quais registros deseja apagar.':'Cada mês salvo deixa sua visão de consumo mais completa.'}</p>${linkView('Organizar histórico','history','history','secondary')}</section></div>${!C.hasNames(state.cfg)||state.history.length===0?nameForm():`<section class="card people-summary"><div><span class="eyebrow">Quem divide a conta</span><h2 class="card-title">${esc(state.cfg.nomeMe)} <span class="muted">&</span> ${esc(state.cfg.nomeBro)}</h2></div>${linkView('Editar pessoas','profile','user','ghost small')}</section>`}<section><div class="section-heading"><div><span class="eyebrow">Pequenas escolhas, bons hábitos</span><h2>Energia bem aproveitada</h2></div><button class="mini-link" data-tips>Ver todas as dicas ${icon('arrow-right')}</button></div>${tipsHTML(3)}</section></div>`;
+  }
+  function calc() {
+    const names = C.hasNames(state.cfg), disabled = !names || (!active()&&!state.demo) || state.demo;
+    const d = state.draft;
+    const field = (name, label, unit, hint = '', required = false) => `<label class="field">${label}<span class="input-wrap"><input name="${name}" id="input-${name}" inputmode="decimal" autocomplete="off" value="${esc(d[name]||'')}" placeholder="${required?'0':'0,00'}" ${required?'required':''}><span class="input-unit">${unit}</span></span>${hint?`<span class="hint">${hint}</span>`:''}</label>`;
+    return `<div class="view-stack">${!names?nameForm():`<div class="people-summary card compact"><span>${icon('user')} ${esc(state.cfg.nomeMe)} <span class="muted">&</span> ${esc(state.cfg.nomeBro)}</span>${linkView('Editar nomes','profile','settings','ghost small')}</div>`}<div class="calculator-layout"><form id="calculatorForm" class="view-stack"><fieldset ${disabled?'disabled':''} class="view-stack fieldset-reset"><section class="card"><div class="card-head"><div><span class="step-label">01 · Leitura</span><h2 class="card-title">Quanto você consumiu?</h2></div>${icon('calculator')}</div><div class="form-grid"><label class="field">Mês de referência<input type="month" name="mes" value="${esc(d.mes)}" required></label><label class="field">Vencimento <span class="optional">opcional</span><input type="date" name="vencimento" value="${esc(d.vencimento||'')}"></label>${field('ant','Leitura anterior','kWh','O número do seu medidor no início do período.',true)}${field('atu','Leitura atual','kWh','O número do mesmo medidor agora.',true)}</div><div class="meter-preview"><span>${icon('zap')} Consumo do seu medidor</span><strong id="meterPreview">${Number.isFinite(C.parse(d.atu))&&Number.isFinite(C.parse(d.ant))?num(Math.max(0,C.parse(d.atu)-C.parse(d.ant))):'0'} <small>kWh</small></strong></div></section><section class="card"><div class="card-head"><div><span class="step-label">02 · Fatura</span><h2 class="card-title">Os números da conta de luz</h2></div>${icon('file')}</div><div class="form-grid">${field('kwhTot','Consumo total da fatura','kWh','É o consumo do mês, não a leitura do relógio.',true)}${field('vTot','Valor total da fatura','R$','O total com taxas que aparece na conta.',true)}${field('cosip','Iluminação pública · COSIP','R$')}${field('band','Bandeira tarifária','R$')}${field('outros','Outros valores','R$','Multa, juros ou outros acréscimos.')}</div><p class="hint">Informe cada taxa uma vez. Elas serão retiradas do total para calcular o preço médio da energia.</p><label class="field">Como dividir a bandeira?<select name="bandMode"><option value="meio" ${d.bandMode!=='prop'?'selected':''}>Metade para cada pessoa</option><option value="prop" ${d.bandMode==='prop'?'selected':''}>Proporcional ao consumo</option></select></label><p class="hint">Energia proporcional ao consumo; COSIP e outros valores divididos igualmente.</p></section><div id="calcFeedback" class="error-text" role="alert"></div><button class="button primary calculate-button" type="submit">${icon('zap')} Calcular divisão</button></fieldset></form><div class="view-stack result-column"><section id="calculationResult" aria-live="polite">${resultHTML()}</section><section class="card compact"><h3>Talão sempre à mão</h3><p class="muted text-small">Selecione o PDF original para compartilhar pelo celular. Ele não é enviado automaticamente ao servidor.</p>${btn('Enviar talão em PDF','share-pdf','file','secondary',state.demo?'disabled':'')}<input type="file" id="pdfInput" accept="application/pdf,.pdf" hidden></section></div></div></div>`;
+  }
+  function resultHTML() {
+    const r = state.result;
+    if (!r?.ok) return `<div class="card result-empty">${empty('Sua divisão aparece aqui',C.hasNames(state.cfg)?'Preencha os dados da fatura e toque em Calcular divisão.':'Primeiro, adicione os dois nomes. Depois, preencha a conta para calcular.')}</div>`;
+    const person = (p,index) => `<article class="person-card ${index?'second':''}"><div class="person-header"><span class="person-avatar">${esc(p.name.charAt(0).toUpperCase())}</span><div><h3>${esc(p.name)}</h3><span class="muted text-small">${index?'Consumo restante':'Medidor individual'} · ${num(p.kwh)} kWh</span></div></div><strong class="person-value">${fmt(p.total)}</strong><div class="breakdown">${[['Energia',p.energia],['COSIP · metade',p.cosip],[r.mode==='prop'?'Bandeira · proporcional':'Bandeira · metade',p.band],['Outros · metade',p.outros]].map(([label,value])=>`<div class="line-item"><span>${label}</span><strong>${fmt(value)}</strong></div>`).join('')}</div></article>`;
+    const existing = state.history.some(row=>row.id===r.mes);
+    return `<div class="card result-card"><div class="card-head"><div><span class="eyebrow">${esc(C.monthName(r.mes))}</span><h2 class="card-title">Divisão pronta</h2></div><span class="badge success">${icon('check')} Conferido</span></div><div class="result-total"><span>Total da fatura</span><strong>${fmt(r.total)}</strong></div><div class="split-grid">${person(r.me,0)}${person(r.bro,1)}</div><p class="hint">Energia: R$ ${r.tarifa.toLocaleString('pt-BR',{minimumFractionDigits:4,maximumFractionDigits:4})}/kWh. Os centavos são distribuídos para que as duas partes somem exatamente o total.</p>${r.vencimento?`<p class="due-badge">${icon('calendar')} Vencimento: ${safeDate(r.vencimento)}</p>`:''}<div class="stack">${btn(existing?'Atualizar mês salvo':'Salvar no histórico','save-record','check','primary',(!writable()||!C.canSave(state.history,r.mes))?'disabled':'')}${btn('Compartilhar resumo','share-result','share','secondary',state.demo?'disabled':'')}</div>${!C.canSave(state.history,r.mes)?'<p class="error-text">Limite de 50 registros atingido. Apague um mês no Histórico para liberar espaço.</p>':''}</div>`;
+  }
+  function historyView() {
+    const query = state.query.toLocaleLowerCase('pt-BR');
+    const list = state.history.filter(row => (state.filter==='all'||(state.filter==='paid'?row.pago:!row.pago)) && (!query || `${C.monthName(row.id)} ${row.id} ${row.nomeMe} ${row.nomeBro}`.toLocaleLowerCase('pt-BR').includes(query)));
+    const rows = list.map(row => {
+      const late = !row.pago && row.vencimento && row.vencimento < C.today();
+      return `<article class="history-card" data-record="${row.id}"><div class="history-top"><div class="month-tile"><span>${esc(C.monthName(row.id,true))}</span><small>${row.id.slice(0,4)}</small></div><div class="history-title"><h3>${esc(C.monthName(row.id))}</h3><div class="history-meta"><span>${num(row.kwhTotal)} kWh no total</span><span>${row.vencimento?'Vence em '+safeDate(row.vencimento):'Sem vencimento informado'}</span></div></div><div class="history-total"><strong>${fmt(row.valorTotal)}</strong><span class="badge ${row.pago?'success':late?'danger':'warning'}">${row.pago?'Pago':late?'Atrasado':'Pendente'}</span></div></div><div class="history-people"><span><i class="status-dot blue"></i>${esc(row.nomeMe||'Nome não informado')} <strong>${fmt(row.meuValor)}</strong></span><span><i class="status-dot amber"></i>${esc(row.nomeBro||'Nome não informado')} <strong>${fmt(row.irmaoValor)}</strong></span></div><div class="history-actions">${btn(row.pago?'Marcar não pago':'Marcar como pago','toggle-paid',row.pago?'refresh':'check',row.pago?'secondary small':'primary small',`data-id="${row.id}" ${!writable()?'disabled':''}`)}${btn('Abrir','open-record','file','ghost small',`data-id="${row.id}"`)}${btn('Resumo','share-record','share','ghost small',`data-id="${row.id}" ${state.demo?'disabled':''}`)}${btn('Excluir','delete-record','trash','ghost small danger-text',`data-id="${row.id}" ${!writable()?'disabled':''}`)}</div></article>`;
+    }).join('');
+    return `<div class="view-stack"><section class="card history-overview"><div><span class="eyebrow">Sua memória de consumo</span><h2>${state.history.length} <span class="muted">de 50 registros</span></h2><p class="muted text-small">Guarde os meses que importam. Você escolhe o que apagar.</p></div><div class="history-capacity"><div class="progress-track"><div class="progress-fill" style="width:${Math.min(100,state.history.length/50*100)}%"></div></div><span class="hint">${state.history.length>=50?'Limite atingido. Novos meses precisam de espaço.':(50-state.history.length)+' espaços disponíveis'}</span></div></section><div class="toolbar"><div class="segmented" aria-label="Filtrar histórico">${[['all','Todos'],['pending','Pendentes'],['paid','Pagos']].map(([value,label])=>`<button type="button" data-filter="${value}" aria-pressed="${state.filter===value}">${label}</button>`).join('')}</div><label class="search-field">${icon('search')}<input id="historySearch" aria-label="Buscar mês ou nome" placeholder="Buscar mês ou nome" value="${esc(state.query)}"></label></div><p class="hint history-explanation">O status indica o repasse da segunda pessoa. É um controle manual e não confirma o pagamento à distribuidora.</p><div class="history-list">${rows||empty(state.history.length?'Nenhum resultado':'Seu histórico começa aqui',state.history.length?'Experimente outro nome, mês ou filtro.':'Faça uma divisão e salve o mês. Nenhum exemplo será incluído no seu histórico.',state.history.length?'':linkView('Fazer primeiro cálculo','calc','plus','primary'))}</div><div class="history-bottom"><div class="row">${btn('Exportar CSV','export-csv','download','secondary small',!state.history.length||state.demo?'disabled':'')}${btn('Baixar cópia de segurança','export-backup','download','ghost small',state.demo?'disabled':'')}</div>${btn('Apagar todo o histórico','delete-all','trash','ghost small danger-text',!state.history.length||!writable()?'disabled':'')}</div></div>`;
+  }
+  function tipsHTML(limit) {
+    const tips = window.CELESTRICK_TIPS;
+    if (!tips) return '';
+    const all = tips.cards.slice(0,limit||tips.cards.length);
+    const icons = { banho:'zap',clima:'plug',geladeira:'plug',luz:'lightbulb',espera:'clock',comparar:'calculator' };
+    return `<div class="tip-grid">${all.map((tip,index)=>`<article class="tip-card"><span class="tip-icon tip-${index%3}">${icon(icons[tip.id]||'lightbulb')}</span><span class="eyebrow">${esc(tip.tag)}</span><h3>${esc(tip.title)}</h3><p>${esc(tip.text)}</p><a class="mini-link" href="${esc(tips.sources[tip.source].url)}" target="_blank" rel="noopener noreferrer">${esc(tips.sources[tip.source].name.split(' — ')[0])} ${icon('arrow-right')}</a></article>`).join('')}</div>`;
+  }
+  function analytics() {
+    const tabs = [['overview','Consumo'],['appliances','Aparelhos'],['forecast','Previsão'],['tips','Dicas']];
+    const nav = `<div class="segmented analytics-tabs" aria-label="Ferramentas de análise">${tabs.map(([id,label])=>`<button type="button" data-analysis="${id}" aria-pressed="${id===state.analyticsTab}">${label}</button>`).join('')}</div>`;
+    let content = '';
+    if(state.analyticsTab==='overview') {
+      const series = C.series(state.history,state.chartMonths), real = series.filter(row=>row.exists), sum = real.reduce((s,r)=>s+r.kwh,0), average = real.length?sum/real.length:0;
+      const max = real.length?real.reduce((best,row)=>row.kwh>best.kwh?row:best,real[0]):null;
+      const goal = C.parse(state.cfg.goal), latest = state.history.find(row=>row.id===C.currentMonth()), progress = Number.isFinite(goal)&&goal>0?(latest?.meuKwh||0)/goal*100:0;
+      content = `<section class="card"><div class="card-head"><div><span class="eyebrow">Decisões com dados reais</span><h2 class="card-title">Seu consumo nos últimos meses</h2></div><div class="row"><label class="field compact-field"><span class="sr-only">Métrica do gráfico</span><select id="chartMetric"><option value="kwh" ${state.chartMetric==='kwh'?'selected':''}>Consumo · kWh</option><option value="value" ${state.chartMetric==='value'?'selected':''}>Sua parte · R$</option></select></label><label class="field compact-field"><span class="sr-only">Período do gráfico</span><select id="chartMonths"><option value="6" ${state.chartMonths===6?'selected':''}>6 meses</option><option value="12" ${state.chartMonths===12?'selected':''}>12 meses</option></select></label></div></div>${chart(state.history,state.chartMonths,state.chartMetric)}</section><div class="grid-3"><article class="card"><span class="stat-label">Média dos meses registrados</span><strong class="stat-value">${num(average)} <small>kWh</small></strong><p class="hint">${real.length} mês(es) com dados no período</p></article><article class="card"><span class="stat-label">Maior consumo registrado</span><strong class="stat-value">${num(max?.kwh)} <small>kWh</small></strong><p class="hint">${max?C.monthName(max.id):'Aguardando seu primeiro registro'}</p></article><article class="card"><span class="stat-label">Total da sua parte</span><strong class="stat-value">${fmt(real.reduce((s,row)=>s+row.value,0))}</strong><p class="hint">Somente os meses do período selecionado</p></article></div><section class="card"><div class="card-head"><div><span class="eyebrow">Um objetivo de cada vez</span><h2 class="card-title">Sua meta de consumo</h2></div>${icon('target')}</div><p class="muted">Defina um limite mensal para o medidor individual. O acompanhamento usa o mês atual salvo no histórico.</p><form id="goalForm" class="row"><label class="field grow">Meta mensal em kWh<input name="goal" inputmode="decimal" placeholder="Ex.: 200" value="${esc(state.cfg.goal)}" required ${!writable()?'disabled':''}></label><button class="button secondary" ${!writable()?'disabled':''}>${icon('check')} Salvar meta</button></form>${Number.isFinite(goal)&&goal>0?`<div class="line-item"><span>${num(latest?.meuKwh)} de ${num(goal)} kWh</span><strong>${num(progress)}%</strong></div><div class="progress-track"><div class="progress-fill ${progress>100?'over':''}" style="width:${Math.min(100,progress)}%"></div></div><p class="hint">${latest?(progress>100?'O consumo registrado ultrapassou sua meta.':'Seu consumo registrado está dentro da meta.'):'Ainda não há conta salva para este mês.'}</p>`:''}</section>`;
+    } else if(state.analyticsTab==='appliances') content = appliancesView();
+    else if(state.analyticsTab==='forecast') content = forecastView();
+    else content = `<section class="card tips-intro"><span class="eyebrow">Conhecimento que vira hábito</span><h2>O que pesa na sua energia?</h2><p class="muted">Potência e tempo de uso precisam andar juntos. Um aparelho potente usado por minutos pode consumir menos que outro ligado o dia inteiro.</p><p class="hint">Orientações com fontes oficiais. O Celestrick é independente e não representa as distribuidoras.</p></section>${tipsHTML()}<section class="card"><h3>Compare na prática</h3><p class="muted">Adicione seus aparelhos para ver uma lista do maior para o menor consumo estimado.</p><button class="button primary" data-analysis="appliances">${icon('calculator')} Abrir simulador de aparelhos</button></section>`;
+    return `<div class="view-stack">${nav}${content}</div>`;
+  }
+  function appliancesView() {
+    const apps = state.appliances.slice().sort((a,b)=>b.kwh-a.kwh), max=Math.max(...apps.map(x=>x.kwh),1), latest=state.history[0];
+    return `<div class="calculator-layout"><section class="card"><div class="card-head"><div><span class="eyebrow">Simulador de aparelhos</span><h2 class="card-title">Quem consome mais por aí?</h2></div>${icon('plug')}</div><p class="muted text-small">Informe os dados do aparelho. A lista é ordenada pelo consumo estimado, do maior para o menor.</p><form id="applianceForm" class="view-stack"><fieldset class="fieldset-reset view-stack" ${!writable()?'disabled':''}><label class="field">Começar com um exemplo<select id="appliancePreset"><option value="">Preencher manualmente</option>${(window.CELESTRICK_TIPS?.examples||[]).map((item,i)=>`<option value="${i}">${esc(item.name)} · exemplo</option>`).join('')}</select></label><label class="field">Nome do aparelho<input name="name" placeholder="Ex.: Chuveiro do banheiro" maxlength="40" required></label><label class="field">Como estimar<select name="mode" id="applianceMode"><option value="power">Potência e tempo de uso</option><option value="label">Consumo mensal da etiqueta</option></select></label><div class="form-grid" id="powerFields"><label class="field">Potência (W)<input name="watts" inputmode="decimal" placeholder="Ex.: 5500"></label><label class="field">Horas por dia<input name="hours" inputmode="decimal" placeholder="Ex.: 0,5 = 30 min"></label><label class="field">Dias de uso no mês<input name="days" type="number" min="1" max="31" value="30"></label></div><label class="field" id="labelKwhField" hidden>Consumo da etiqueta (kWh/mês)<input name="labelKwh" inputmode="decimal" placeholder="Copie da etiqueta do aparelho"></label><label class="field">Tarifa estimada (R$/kWh)<input name="tariff" inputmode="decimal" placeholder="Informe sua tarifa" value="${latest?esc(C.localNumber(Math.round(latest.tarifa*10000)/10000)):''}" required></label><p class="hint">Para geladeira e aparelhos com potência variável, prefira o consumo mensal da etiqueta ou uma medição.</p><div id="applianceFeedback" role="alert" class="error-text"></div><button class="button primary">${icon('plus')} Adicionar aparelho</button></fieldset></form></section><section class="card"><div class="card-head"><div><span class="eyebrow">Do maior para o menor consumo</span><h2 class="card-title">Seus aparelhos</h2></div><span class="chip">${apps.length}</span></div>${apps.length?`<div class="appliance-list">${apps.map((a,i)=>`<article class="appliance-item"><div class="row"><span class="rank-number">${String(i+1).padStart(2,'0')}</span><div class="grow"><strong>${esc(a.name)}</strong><p class="hint">${num(a.kwh)} kWh/mês · ${fmt(a.cost)}</p></div>${btn('','remove-appliance','trash','ghost small',`data-id="${esc(a.id)}" aria-label="Remover ${esc(a.name)}" ${!writable()?'disabled':''}`)}</div><div class="cost-track"><div class="cost-bar" style="width:${a.kwh/max*100}%"></div></div></article>`).join('')}</div><div class="result-total"><span>Total estimado</span><strong>${fmt(apps.reduce((s,a)=>s+a.cost,0))}</strong></div><div class="line-item"><span>Consumo somado</span><strong>${num(apps.reduce((s,a)=>s+a.kwh,0))} kWh</strong></div>`:empty('Descubra seus maiores consumos','Adicione o primeiro aparelho para comparar. Sua lista começa vazia, sem gastos inventados.')}<p class="hint">Estimativa: W × horas/dia × dias ÷ 1.000. O custo usa a tarifa informada e não inclui taxas. Os aparelhos não medem seu consumo real.</p></section></div>`;
+  }
+  function forecastView() {
+    const latest=state.history[0];
+    return `<div class="grid-2"><section class="card"><div><span class="eyebrow">Olhe para o próximo mês</span><h2 class="card-title">Previsão da conta</h2></div><p class="muted text-small">Uma projeção baseada no consumo registrado até agora, mantendo o mesmo ritmo até o fim do ciclo.</p><form id="forecastForm" class="view-stack"><fieldset class="fieldset-reset view-stack" ${!writable()?'disabled':''}><div class="form-grid"><label class="field">Dias decorridos<input name="elapsed" type="number" min="1" max="62" placeholder="Ex.: 15" required></label><label class="field">Dias do ciclo<input name="days" type="number" min="1" max="62" value="30" required></label><label class="field">Consumo até agora (kWh)<input name="consumed" inputmode="decimal" placeholder="Ex.: 90" required></label><label class="field">Tarifa estimada (R$/kWh)<input name="tariff" inputmode="decimal" value="${latest?esc(C.localNumber(Math.round(latest.tarifa*10000)/10000)):''}" placeholder="Informe sua tarifa" required></label><label class="field">Taxas estimadas (R$)<input name="fees" inputmode="decimal" placeholder="0,00"></label></div><div id="forecastFeedback" class="error-text" role="alert"></div><button class="button primary">${icon('trend')} Projetar consumo</button></fieldset></form></section><section class="card forecast-result" id="forecastResult" aria-live="polite">${empty('Sua previsão aparece aqui','Preencha os dados para estimar consumo e valor. Essa previsão não é uma fatura nem garantia de economia.')}</section></div>`;
+  }
+  function paymentPanel() {
+    const p = state.snap?.profile, access = state.snap?.access;
+    if(state.demo) return `<section class="card"><h3>O PRO cabe na sua rotina</h3><p class="muted">Sua conta começa com 72 horas de teste após a confirmação do e-mail.</p><button class="button primary" data-auth="signup">${icon('arrow-right')} Criar minha conta</button></section>`;
+    if(access==='pro') return `<section class="plan-card pro-active"><span class="badge success">${icon('check')} PRO ATIVO</span><h2>${p?.cortesia?'Seu PRO é vitalício.':'Seu acesso está ativo.'}</h2><p>${p?.cortesia?'Todas as funções desta versão, sem cobrança e sem renovação.':'Validade: '+(p?.pro_ate?new Date(p.pro_ate).toLocaleDateString('pt-BR'):'consulte seu perfil')+'.'}</p></section>`;
+    return `<section class="plan-card"><div class="card-head"><span class="badge warning">AMBIENTE DE TESTES</span>${icon('zap')}</div><span class="eyebrow">Celestrick PRO · plano anual</span><h2>Mais controle, o ano inteiro.</h2><div class="plan-price">${fmt(window.CELESTRICK_CONFIG.annualPrice)}<small>/ 12 meses</small></div><ul class="feature-list"><li>${icon('check')} Divisão, análises e ferramentas de consumo</li><li>${icon('check')} Até 50 meses no histórico local</li><li>${icon('check')} Resumo em imagem e compartilhamento do talão</li></ul><div class="warning-box">${icon('info')} <p>Integração de pagamento em teste. A confirmação de um pagamento fictício não ativa uma assinatura real.</p></div>${btn(state.pendingCheckout?'Continuar pagamento de teste':'Testar pagamento do PRO','checkout','arrow-right','primary',state.paymentBusy?'disabled':'')}<p class="hint">O Mercado Pago abre em sua própria página. A verificação do plano continua sendo feita pelo servidor.</p><div id="checkoutFeedback" role="status"></div></section>`;
+  }
+  function paymentsHTML() {
+    const rows=state.payments;
+    return `<section class="card"><div class="card-head"><div><span class="eyebrow">Acompanhamento no servidor</span><h2 class="card-title">Pagamentos do PRO</h2></div>${btn('Verificar','refresh-payments','refresh','ghost small',state.checkingPayments?'disabled':'')}</div>${new URLSearchParams(location.search).has('pagamento')?'<p class="warning-box">Você retornou do Mercado Pago. O retorno, por si só, não confirma uma aprovação. Verifique o status abaixo.</p>':''}${state.paymentsError?`<p class="error-text">${esc(state.paymentsError)}</p>`:''}<div class="payment-list">${rows.length?rows.map(row=>`<article class="payment-item"><div><strong>${fmt(row.valor)} · ${row.ambiente==='teste'?'Teste':'PRO anual'}</strong><p class="hint">${new Date(row.criado_em).toLocaleString('pt-BR')}</p></div><span class="badge ${row.status==='aprovado'?'success':row.status==='erro'?'danger':'warning'}">${row.status==='aprovado'?'Aprovado':row.status==='erro'?'Não concluído':'Aguardando confirmação'}</span>${row.status==='aprovado'&&row.ambiente==='teste'?'<p class="hint">Pagamento de teste aprovado. Seu plano não foi alterado.</p>':''}</article>`).join(''):'<p class="muted text-small">Toque em Verificar para consultar seus pagamentos. Não exibimos uma aprovação sem confirmação do servidor.</p>'}</div></section>`;
+  }
+  function profile() {
+    const snap=state.snap||{}, name=state.demo?'Ana':C.cleanName(snap.profile?.nome||snap.user?.user_metadata?.nome), email=state.demo?'Demonstração sem cadastro':snap.user?.email||'';
+    let legacy=false; try { legacy=!!localStorage.getItem('celestrick.hist'); } catch {}
+    return `<div class="view-stack"><div class="account-grid"><div class="view-stack"><section class="card account-card"><div class="person-header"><span class="profile-avatar">${esc((name||'C').charAt(0).toUpperCase())}</span><div><span class="eyebrow">Sua conta</span><h2>${esc(name||'Minha conta')}</h2><p class="muted account-email">${esc(email)}</p></div></div><form id="profileForm" class="view-stack"><label class="field">Como podemos chamar você?<input name="name" value="${esc(name)}" maxlength="60" autocomplete="name" required ${state.demo?'disabled':''}></label><button class="button secondary" ${state.demo?'disabled':''}>${icon('check')} Atualizar meu nome</button><p class="hint">Este é o nome usado nas boas-vindas do início.</p></form><div class="setting-row"><span>Plano atual</span><strong>${state.demo?'Demonstração':accessLabel(snap)}</strong></div>${snap.access==='teste'?'<div class="trial-countdown"><span>Seu teste termina em</span><strong id="trialCountdown">Verificando prazo…</strong><small>Prazo validado pelo servidor</small></div>':''}</section>${nameForm()}</div><div class="view-stack">${paymentPanel()}${!state.demo?paymentsHTML():''}</div></div><section class="card"><div class="card-head"><div><span class="eyebrow">Seus dados, sob seu controle</span><h2 class="card-title">Preferências e cópia de segurança</h2></div>${icon('settings')}</div><div class="settings-list"><div class="setting-row"><div><strong>Aparência</strong><p class="hint">Alterne entre claro e escuro.</p></div>${btn('Trocar tema','theme','moon','secondary small')}</div><div class="setting-row"><div><strong>Histórico e aparelhos</strong><p class="hint">Salvos neste navegador, separados por conta. Ainda não há sincronização na nuvem.</p></div>${btn('Baixar cópia','export-backup','download','secondary small',state.demo?'disabled':'')}</div><div class="setting-row"><div><strong>Restaurar uma cópia</strong><p class="hint">Importe um arquivo de backup do Celestrick. Você verá uma confirmação antes de alterar os dados.</p></div>${btn('Importar arquivo','import-backup','upload','secondary small',!writable()?'disabled':'')}<input type="file" id="backupInput" accept="application/json,.json" hidden></div>${legacy?`<div class="setting-row"><div><strong>Histórico de versões antigas</strong><p class="hint">Foi encontrado um histórico anterior ao login neste aparelho.</p></div>${btn('Importar histórico antigo','import-legacy','history','secondary small',!writable()?'disabled':'')}</div>`:''}<div class="setting-row"><div><strong>Atualizações</strong><p class="hint">Celestrick ${esc(window.CELESTRICK_CONFIG.version)}</p></div>${btn('Verificar atualização','update-check','refresh','secondary small')}</div><div class="setting-row"><div><strong>Leve o Celestrick com você</strong><p class="hint">Adicione o aplicativo à tela inicial do celular.</p></div>${btn('Instalar aplicativo','install','download','secondary small')}</div></div></section><section class="card help-card"><h3>Precisa de uma referência oficial?</h3><p class="muted text-small">Consulte o site da sua distribuidora para a fatura e os serviços de energia. O Celestrick é independente, sem vínculo com a Celesc.</p><a href="https://www.celesc.com.br/" target="_blank" rel="noopener noreferrer" class="mini-link">Acessar o site oficial da Celesc ${icon('arrow-right')}</a></section></div>`;
+  }
+  function render() {
+    if(!state.loaded) return;
+    const headings={home:['',''],history:['Seu histórico.','Organizado por mês, com cada repasse no seu lugar.'],calc:['Vamos dividir a conta.','Duas pessoas. Um cálculo transparente.'],analytics:['Conheça sua energia.','Compare, simule e encontre hábitos que fazem diferença.'],profile:['Do seu jeito.','Sua conta, seu plano e suas preferências.']};
+    $('pageHeading').textContent=headings[state.view][0]; $('pageSubtitle').textContent=headings[state.view][1];
+    document.querySelectorAll('[data-view]').forEach(node=>{node.setAttribute('aria-current',node.dataset.view===state.view?'page':'false');node.classList.toggle('active',node.dataset.view===state.view);});
+    $('viewRoot').innerHTML=({home,history:historyView,calc,analytics,profile}[state.view])();
+    updateAccount(); updateCountdown();
+  }
+  function updateCountdown() {
+    const el=$('trialCountdown'); if(!el)return;
+    const time=Date.parse(state.snap?.profile?.teste_fim||'');
+    if(!Number.isFinite(time)){el.textContent='Consulte o prazo novamente';return;}
+    const minutes=Math.max(0,Math.ceil((time-Date.now())/60000));
+    el.textContent=Math.floor(minutes/60)+'h '+String(minutes%60).padStart(2,'0')+'min';
+    // Este contador nunca concede acesso; somente o RPC decide o acesso.
+  }
+  async function saveRecord() {
+    if(!requireWrite()||!state.result?.ok)return;
+    const r=state.result, previous=state.history.find(row=>row.id===r.mes);
+    if(!C.canSave(state.history,r.mes)){toast('Limite de 50 registros. Apague um mês no Histórico para liberar espaço.');return;}
+    if(previous&&!(await confirmAction({title:'Atualizar este mês?',text:`Já existe um registro de ${C.monthName(r.mes)}. Os valores serão substituídos e o repasse voltará a ficar pendente.`,confirm:'Atualizar registro',iconName:'refresh'})))return;
+    if(!requireWrite())return;
+    const record=C.recordFromResult(r); const next=C.upsert(state.history,record);
+    save('celestrick.hist',next); state.history=next; state.dirty=false;
+    toast('Conta de '+C.monthName(record.id)+' salva no histórico.');render();
+  }
+  async function togglePaid(id) {
+    if(!requireWrite())return; const record=state.history.find(row=>row.id===id);if(!record)return;
+    const nextValue=!record.pago;
+    const ok=await confirmAction({title:nextValue?'Confirmar repasse como pago?':'Marcar como não pago?',text:nextValue?`Você confirma o recebimento de ${fmt(record.irmaoValor)} de ${record.nomeBro||'quem divide a conta'}, referente a ${C.monthName(record.id)}?`:`O repasse de ${C.monthName(record.id)} voltará a aparecer como pendente.`,confirm:nextValue?'Sim, marcar pago':'Sim, marcar não pago',iconName:nextValue?'check':'refresh'});
+    if(!ok||!requireWrite())return; const next=state.history.map(row=>row.id===id?{...row,pago:nextValue,pagoEm:nextValue?new Date().toISOString():null}:row);save('celestrick.hist',next);state.history=next;render();toast(nextValue?'Repasse marcado como pago.':'Repasse marcado como não pago.');
+  }
+  async function deleteRecord(id) {
+    if(!requireWrite())return; const row=state.history.find(item=>item.id===id);if(!row)return;
+    if(!(await confirmAction({title:'Excluir este registro?',text:`A conta de ${C.monthName(id)} será removida deste aparelho. Esta ação não poderá ser desfeita pelo aplicativo.`,confirm:'Excluir registro',danger:true,iconName:'trash'}))||!requireWrite())return;
+    const next=state.history.filter(item=>item.id!==id);save('celestrick.hist',next);state.history=next;render();toast('Registro excluído.');
+  }
+  async function deleteAll() {
+    if(!requireWrite()||!state.history.length)return;
+    if(!(await confirmAction({title:'Apagar todo o histórico?',text:`Tem certeza de que deseja apagar os ${state.history.length} registros desta conta neste aparelho?`,confirm:'Sim, continuar',danger:true,iconName:'trash'})))return;
+    if(!(await confirmAction({title:'Você não poderá recuperar novamente',text:'Todos os registros serão apagados deste aparelho. O aplicativo não consegue desfazer essa ação. Uma cópia exportada antes da exclusão continua sendo sua única forma de restaurar os registros.',confirm:'Apagar todo o histórico',danger:true,iconName:'trash'}))||!requireWrite())return;
+    save('celestrick.hist',[]);state.history=[];state.result=null;state.filter='all';state.query='';render();toast('Histórico apagado. Seus nomes e aparelhos foram mantidos.');
+  }
+  function openRecord(id) {
+    const row=state.history.find(item=>item.id===id);if(!row)return;
+    state.draft=C.draftFromRecord(row);
+    // Usa os nomes daquele registro, sem renomear contas antigas.
+    state.result=C.calculate(state.draft,namesOf(row)); go('calc');
+  }
+  async function shareRecord(id) {
+    if(state.demo)return;const record=id?state.history.find(row=>row.id===id):state.result?.ok?C.recordFromResult(state.result):null;
+    const sharingUid=state.uid;
+    if(!record){toast('Faça um cálculo válido antes de compartilhar.');return;}
+    toast('Preparando seu resumo em imagem…');
+    const file=await window.CelestrickExports.receiptFile(record);
+    if(state.uid!==sharingUid||!state.uid)return;
+    const result=await window.CelestrickExports.shareFile(file);
+    if(result==='downloaded')toast('Resumo baixado em PNG. Você pode anexar a imagem no WhatsApp.');
+    else if(result==='shared')toast('Resumo compartilhado.');
+  }
+  function backupFile() {
+    if(state.dataError){
+      const raw={version:'3.2-recovery',createdAt:new Date().toISOString(),raw:{}};
+      for(const key of ['celestrick.hist','celestrick.cfg','celestrick.appliances'])raw.raw[key]=localStorage.getItem(state.prefix+key);
+      return new File([JSON.stringify(raw,null,2)],'Celestrick-recuperacao-'+C.today()+'.json',{type:'application/json'});
+    }
+    return new File([JSON.stringify({app:'Celestrick',version:2,createdAt:new Date().toISOString(),cfg:state.cfg,history:state.history,appliances:state.appliances},null,2)],'Celestrick-backup-'+C.today()+'.json',{type:'application/json'});
+  }
+  async function importBackup(file) {
+    if(!requireWrite()||!file)return;const importUid=state.uid;if(file.size>2e6)throw Error('Escolha um backup JSON de até 2 MB.');
+    let data;try{data=JSON.parse(await file.text());}catch{throw Error('Este arquivo não é um backup JSON válido.');}
+    if(state.uid!==importUid||!requireWrite())return;
+    if(data.app!=='Celestrick'||data.version!==2||!data.cfg||!Array.isArray(data.history)||!Array.isArray(data.appliances))throw Error('Escolha uma cópia de segurança exportada pelo Celestrick 3.2.');
+    const cfg={nomeMe:C.cleanName(data.cfg.nomeMe),nomeBro:C.cleanName(data.cfg.nomeBro),bandMode:data.cfg.bandMode==='prop'?'prop':'meio',goal:Math.max(0,C.parse(data.cfg.goal,true))||''};
+    const history=C.normalizeHistory(data.history,cfg);
+    if(history.length>50)throw Error('O arquivo contém mais de 50 registros. A importação não pode exceder esse limite.');
+    if(data.appliances.length>100||data.appliances.some(item=>!item||!Number.isFinite(item.kwh)||item.kwh<0||!Number.isFinite(item.cost)||item.cost<0))throw Error('A lista de aparelhos desse backup não é válida.');
+    const appliances=data.appliances.map((item,i)=>({...item,id:String(item.id||'import-'+i),name:C.cleanName(item.name)||'Aparelho'}));
+    if(!(await confirmAction({title:'Restaurar esta cópia?',text:`Serão restaurados ${history.length} registros e ${appliances.length} aparelhos. Os dados atuais desta conta no aparelho serão substituídos. Baixe sua cópia atual antes, se quiser conservá-la.`,confirm:'Restaurar cópia',iconName:'upload'}))||state.uid!==importUid||!requireWrite())return;
+    replaceData([['celestrick.hist',history],['celestrick.cfg',cfg],['celestrick.appliances',appliances]]);
+    state.cfg=cfg;state.history=history;state.appliances=appliances;state.draft=freshDraft();state.result=null;render();toast('Cópia restaurada neste aparelho.');
+  }
+  async function importLegacy() {
+    if(!requireWrite())return;
+    const cfg=C.readJson(localStorage,'celestrick.cfg',{}), old=C.normalizeHistory(C.readJson(localStorage,'celestrick.hist',[]),cfg);
+    const unique=old.filter(row=>!state.history.some(saved=>saved.id===row.id));
+    if(state.history.length+unique.length>50)throw Error('A importação ultrapassaria 50 registros. Exporte e organize o histórico antes de importar.');
+    if(!(await confirmAction({title:'Importar histórico antigo?',text:`Serão adicionados ${unique.length} meses que ainda não estão nesta conta. Meses duplicados e os dados originais serão mantidos como estão.`,confirm:'Importar registros',iconName:'history'}))||!requireWrite())return;
+    const next=[...state.history,...unique].sort((a,b)=>b.id.localeCompare(a.id));
+    const nextCfg=!C.hasNames(state.cfg)&&C.hasNames(cfg)?{...state.cfg,nomeMe:C.cleanName(cfg.nomeMe),nomeBro:C.cleanName(cfg.nomeBro)}:state.cfg;
+    replaceData([['celestrick.hist',next],['celestrick.cfg',nextCfg]]);state.history=next;state.cfg=nextCfg;
+    render();toast('Histórico antigo importado. Os registros originais foram mantidos.');
+  }
+  function validCheckout(url) {
+    try { const u=new URL(url);return u.protocol==='https:'&&['www.mercadopago.com.br','mercadopago.com.br','sandbox.mercadopago.com.br'].includes(u.hostname)&&!u.username&&!u.password; }catch{return false;}
+  }
+  async function checkout() {
+    if(state.demo||state.paymentBusy)return;if(state.snap?.access==='pro'){toast('Seu PRO já está ativo. Não é necessário pagar.');return;}
+    const client=window.CelestrickAuth.getClient();if(!client||!state.snap?.user)return;
+    const checkoutUid=state.uid, generation=checkoutEpoch;
+    if(!(await confirmAction({title:'Abrir pagamento de teste?',text:'Esta etapa é para testar a integração do Celestrick. Use somente os dados de teste do Mercado Pago. Um pagamento fictício não altera seu plano.',confirm:'Continuar teste',iconName:'wallet'})))return;
+    if(state.uid!==checkoutUid||generation!==checkoutEpoch||state.snap?.access==='pro')return;
+    if(state.pendingCheckout&&Date.now()-state.pendingCheckout.createdAt<23*3600000&&validCheckout(state.pendingCheckout.url)){location.assign(state.pendingCheckout.url);return;}
+    state.paymentBusy=true;render();
+    try {
+      const {data,error}=await client.functions.invoke('criar-pagamento',{body:{}});
+      if(state.uid!==checkoutUid||generation!==checkoutEpoch)return;
+      if(error){let message='Não foi possível abrir o pagamento de teste. Tente novamente.';try{const details=await error.context?.json();if(details?.erro)message=details.erro;}catch{}if(/Credencial de teste/i.test(message))message='A função de pagamento precisa de um ajuste nas credenciais de teste. Nenhuma cobrança foi aberta. O uso do aplicativo continua disponível conforme seu plano.';throw Error(message);}
+      if(!data?.sucesso||data.ambiente!=='teste'||!data.referencia||!validCheckout(data.checkout_url))throw Error('A resposta do pagamento não pôde ser validada. Nenhuma página de cobrança foi aberta.');
+      state.pendingCheckout={url:data.checkout_url,reference:data.referencia,orderId:data.order_id,createdAt:Date.now()};save('celestrick.checkout',state.pendingCheckout);
+      location.assign(data.checkout_url);
+    }catch(error){if(state.uid===checkoutUid&&generation===checkoutEpoch){const el=$('checkoutFeedback');if(el){el.textContent=error.message;el.className='error-text';}toast(error.message);}}
+    finally{if(state.uid===checkoutUid&&generation===checkoutEpoch){state.paymentBusy=false;document.querySelectorAll('[data-action="checkout"]').forEach(el=>el.disabled=false);}}
+  }
+  async function loadPayments() {
+    if(state.demo||state.checkingPayments||!state.snap?.user)return;
+    const epoch=++paymentEpoch,uid=state.snap.user.id;state.checkingPayments=true;state.paymentsError='';
+    document.querySelectorAll('[data-action="refresh-payments"]').forEach(el=>el.disabled=true);
+    try {
+      const {data,error}=await window.CelestrickAuth.getClient().from('pagamentos').select('referencia,mercado_pago_id,valor,moeda,status,ambiente,criado_em,aprovado_em,pro_liberado').eq('usuario_id',uid).order('criado_em',{ascending:false}).limit(10);
+      if(epoch!==paymentEpoch||uid!==state.snap?.user?.id)return;
+      if(error)throw Error('Não foi possível consultar os pagamentos. Verifique sua conexão e tente novamente.');
+      state.payments=data||[];const pending=state.pendingCheckout;
+      if(pending&&state.payments.some(row=>row.referencia===pending.reference&&['aprovado','erro','cancelado','recusado'].includes(row.status))){state.pendingCheckout=null;save('celestrick.checkout',null);}
+      await window.CelestrickAuth.refreshAccess();
+    }catch(error){if(epoch===paymentEpoch&&uid===state.uid)state.paymentsError=error.message;}
+    finally{if(epoch===paymentEpoch&&uid===state.uid){state.checkingPayments=false;if(state.view==='profile')render();}}
+  }
+  function applyTheme(theme, persist=true) {
+    theme=theme==='light'?'light':'dark';document.documentElement.dataset.theme=theme;
+    const button=$('themeToggle');button.innerHTML=icon(theme==='dark'?'sun':'moon')+`<span>${theme==='dark'?'Acender luz':'Apagar luz'}</span>`;button.setAttribute('aria-label',theme==='dark'?'Acender luz: usar tema claro':'Apagar luz: usar tema escuro');button.setAttribute('aria-pressed',String(theme==='dark'));
+    document.querySelector('meta[name="theme-color"]').content=theme==='dark'?'#0b111b':'#f4f6fa';
+    if(persist)try{localStorage.setItem('celestrick.appearance',theme);if(state.uid)save('celestrick.theme',theme);}catch{}
+  }
+  function updateConnectivity() {
+    const offline=!navigator.onLine;$('offlineBanner').hidden=!offline;
+    $('connectionStatus').innerHTML=`<i class="status-dot ${offline?'amber':'green'}"></i><span>${offline?'Sem conexão':'Dados neste aparelho'}</span>`;
+  }
+  async function install() {
+    if(installPrompt){const prompt=installPrompt;installPrompt=null;await prompt.prompt();await prompt.userChoice;$('installApp').hidden=true;return;}
+    const ios=/iphone|ipad|ipod/i.test(navigator.userAgent);
+    await confirmAction({title:'Instalar o Celestrick',text:ios?'No Safari, toque em Compartilhar e depois em Adicionar à Tela de Início. O aplicativo aparecerá junto aos seus outros apps.':'Abra o menu do navegador e escolha Instalar aplicativo ou Adicionar à tela inicial, se essa opção estiver disponível.',confirm:'Entendi',iconName:'download'});
+  }
+  async function checkUpdate() {
+    if(!registration){toast('Abra o aplicativo pelo endereço publicado para verificar atualizações.');return;}
+    try{await registration.update();if(registration.waiting){updateWaiting=registration.waiting;$('updateNotice').hidden=false;}else toast('Verificação concluída. Nenhuma atualização pronta para instalar.');}catch{toast('Não foi possível verificar agora. Tente com a internet conectada.');}
+  }
+  async function action(name,node) {
+    const id=node?.dataset.id;
+    switch(name){
+      case 'profile':go('profile');break;
+      case 'save-record':await saveRecord();break;
+      case 'toggle-paid':await togglePaid(id);break;
+      case 'delete-record':await deleteRecord(id);break;
+      case 'delete-all':await deleteAll();break;
+      case 'open-record':openRecord(id);break;
+      case 'share-result':await shareRecord();break;
+      case 'share-record':await shareRecord(id);break;
+      case 'share-pdf':$('pdfInput').click();break;
+      case 'export-csv':if(!state.demo)window.CelestrickExports.download(window.CelestrickExports.csvFile(state.history));break;
+      case 'export-backup':if(!state.demo)window.CelestrickExports.download(backupFile());break;
+      case 'import-backup':$('backupInput').click();break;
+      case 'import-legacy':await importLegacy();break;
+      case 'remove-appliance':if(requireWrite()&&await confirmAction({title:'Remover aparelho?',text:'Este aparelho sairá da lista de estimativas. O histórico das contas não será alterado.',confirm:'Remover',danger:true,iconName:'trash'})&&requireWrite()){const next=state.appliances.filter(row=>row.id!==id);save('celestrick.appliances',next);state.appliances=next;render();}break;
+      case 'theme':applyTheme(document.documentElement.dataset.theme==='dark'?'light':'dark');break;
+      case 'install':await install();break;
+      case 'update-check':await checkUpdate();break;
+      case 'refresh-access':await window.CelestrickAuth.refreshAccess();break;
+      case 'checkout':await checkout();break;
+      case 'refresh-payments':await loadPayments();break;
+    }
+  }
+  document.addEventListener('click',event=>{
+    const node=event.target.closest('button,a');if(!node||node.disabled)return;
+    if(node.dataset.view){go(node.dataset.view);return;}
+    if(node.dataset.go){go(node.dataset.go);return;}
+    if(node.hasAttribute('data-tips')){state.analyticsTab='tips';go('analytics');return;}
+    if(node.dataset.analysis){state.analyticsTab=node.dataset.analysis;render();return;}
+    if(node.dataset.filter){state.filter=node.dataset.filter;render();return;}
+    if(node.dataset.chart){state.selectedMonth=node.dataset.chart;const metric=state.view==='analytics'?state.chartMetric:'kwh',row=state.history.find(r=>r.id===state.selectedMonth);$('chartDetail').innerHTML=`<span>${C.monthName(state.selectedMonth)}</span><strong>${row?(metric==='kwh'?num(row.meuKwh)+' kWh':fmt(row.meuValor)):'0 · Sem registro'}</strong>`;document.querySelectorAll('[data-chart]').forEach(el=>{el.classList.toggle('is-selected',el===node);el.setAttribute('aria-pressed',String(el===node));});return;}
+    if(node.dataset.action)action(node.dataset.action,node).catch(error=>toast(error.message||'Não foi possível concluir. Tente novamente.'));
+    if(node.dataset.auth){state.demo=false;$('workspace').hidden=true;}
+  });
+  document.addEventListener('submit',async event=>{
+    const form=event.target;if(!form.closest('#viewRoot'))return;event.preventDefault();
+    const data=Object.fromEntries(new FormData(form));
+    try {
+      if(form.matches('[data-name-form]')){
+        if(!requireWrite())return;const next={...state.cfg,nomeMe:C.cleanName(data.nomeMe),nomeBro:C.cleanName(data.nomeBro)};
+        if(!C.hasNames(next)){toast('Preencha os nomes das duas pessoas.');return;}
+        // Persiste os nomes antigos nos registros antes de mudar os nomes atuais.
+        replaceData([['celestrick.hist',state.history],['celestrick.cfg',next]]);state.cfg=next;state.result=null;render();toast('Pessoas adicionadas. Seu cálculo está liberado.');
+      } else if(form.id==='calculatorForm'){
+        if(!requireWrite())return;state.draft=data;save('celestrick.draft',data);const result=C.calculate(data,state.cfg);
+        if(!result.ok){$('calcFeedback').textContent=result.errors.join(' ');state.result=null;$('calculationResult').innerHTML=resultHTML();return;}
+        $('calcFeedback').textContent='';state.result=result;state.dirty=false;$('calculationResult').innerHTML=resultHTML();
+        if(matchMedia('(max-width: 760px)').matches)$('calculationResult').scrollIntoView({behavior:'smooth',block:'start'});
+      } else if(form.id==='applianceForm'){
+        if(!requireWrite())return;if(state.appliances.length>=100)throw Error('Você já adicionou 100 aparelhos. Remova algum para incluir outro.');
+        const item=C.estimateAppliance(data),next=[...state.appliances,item];save('celestrick.appliances',next);state.appliances=next;render();toast('Aparelho adicionado à comparação.');
+      } else if(form.id==='forecastForm'){
+        if(!requireWrite())return;const result=C.forecast(data);$('forecastFeedback').textContent='';$('forecastResult').innerHTML=`<span class="eyebrow">Se o ritmo continuar</span><h2>Sua projeção para o ciclo</h2><div class="forecast-orb">${icon('trend')}</div><strong class="forecast-value">${fmt(result.cost)}</strong><p class="stat-value">${num(result.kwh)} <small>kWh estimados</small></p><p class="hint">Projeção para ${esc(data.days)} dias. Inclui apenas as taxas informadas. Seu consumo pode variar ao longo do mês.</p>`;
+      } else if(form.id==='goalForm'){
+        if(!requireWrite())return;const goal=C.parse(data.goal);if(!Number.isFinite(goal)||goal<=0)throw Error('Digite uma meta maior que zero.');const cfg={...state.cfg,goal};save('celestrick.cfg',cfg);state.cfg=cfg;render();toast('Meta mensal salva.');
+      } else if(form.id==='profileForm'){
+        const button=form.querySelector('button');button.disabled=true;try{await window.CelestrickAuth.updateName(C.cleanName(data.name));toast('Seu nome foi atualizado.');}finally{if(button.isConnected)button.disabled=false;}
+      }
+    }catch(error){const target=form.id==='applianceForm'?$('applianceFeedback'):form.id==='forecastForm'?$('forecastFeedback'):form.id==='calculatorForm'?$('calcFeedback'):null;if(target)target.textContent=error.message;else toast(error.message);}
+  });
+  document.addEventListener('input',event=>{
+    const el=event.target;
+    if(el.id==='historySearch'){const position=el.selectionStart;state.query=el.value;render();const search=$('historySearch');search.focus();search.setSelectionRange(position,position);return;}
+    if(el.closest('#calculatorForm')&&!state.demo){state.draft=Object.fromEntries(new FormData($('calculatorForm')));state.result=null;state.dirty=true;$('calculationResult').innerHTML=resultHTML();const consumed=C.parse(state.draft.atu)-C.parse(state.draft.ant);$('meterPreview').innerHTML=(Number.isFinite(consumed)?num(Math.max(0,consumed)):'0')+' <small>kWh</small>';clearTimeout(draftTimer);const prefix=state.prefix,draft={...state.draft};draftTimer=setTimeout(()=>{if(prefix===state.prefix&&writable())try{save('celestrick.draft',draft);}catch(error){toast(error.message);}},450);}
+  });
+  document.addEventListener('change',async event=>{
+    const el=event.target;
+    try {
+      if(el.id==='chartMetric'){state.chartMetric=el.value;render();}
+      if(el.id==='chartMonths'){state.chartMonths=Number(el.value)===12?12:6;render();}
+      if(el.id==='applianceMode'){$('powerFields').hidden=el.value==='label';$('labelKwhField').hidden=el.value!=='label';}
+      if(el.id==='appliancePreset'&&el.value!==''){const item=window.CELESTRICK_TIPS.examples[Number(el.value)],form=$('applianceForm');form.elements.name.value=item.name;form.elements.watts.value=C.localNumber(item.watts);form.elements.hours.value=C.localNumber(item.hoursPerDay);form.elements.days.value=item.days;form.elements.mode.value='power';$('powerFields').hidden=false;$('labelKwhField').hidden=true;toast('Valores de exemplo. Ajuste a potência e o uso ao seu aparelho.');}
+      if(el.id==='backupInput'){const file=el.files[0];el.value='';await importBackup(file);}
+      if(el.id==='pdfInput'){const file=el.files[0];el.value='';if(!file)return;if(file.size>20*1024*1024)throw Error('Escolha um PDF de até 20 MB.');const signature=await file.slice(0,5).text();if(signature!=='%PDF-')throw Error('Selecione um arquivo PDF válido.');const result=await window.CelestrickExports.shareFile(new File([file],file.name,{type:'application/pdf'}));if(result==='downloaded')toast('PDF baixado. Anexe o arquivo no aplicativo que preferir.');}
+    }catch(error){toast(error.message);}
+  });
+  $('dialogCancel').addEventListener('click',()=>closeConfirm(false));$('dialogConfirm').addEventListener('click',()=>closeConfirm(true));
+  $('confirmDialog').addEventListener('cancel',event=>{event.preventDefault();closeConfirm(false);});
+  $('demoButton').addEventListener('click',makeDemo);
+  $('backToLanding').addEventListener('click',()=>{state.demo=false;state.loaded=false;$('workspace').hidden=true;$('landing').hidden=false;window.scrollTo(0,0);});
+  $('themeToggle').addEventListener('click',()=>applyTheme(document.documentElement.dataset.theme==='dark'?'light':'dark'));
+  $('installApp').addEventListener('click',()=>install().catch(()=>toast('Use o menu do navegador para instalar.')));
+  $('logoutBtn').addEventListener('click',async()=>{if(await confirmAction({title:'Sair da sua conta?',text:'Seu histórico permanece salvo neste aparelho e ficará disponível quando você entrar novamente com a mesma conta.',confirm:'Sair',iconName:'logout'})){try{++paymentEpoch;state.result=null;await window.CelestrickAuth.signOut();}catch(error){toast(error.message||'Não foi possível sair agora. Tente novamente.');}}});
+  addEventListener('online',()=>{updateConnectivity();if(state.uid)window.CelestrickAuth.refreshAccess();});addEventListener('offline',updateConnectivity);
+  addEventListener('beforeinstallprompt',event=>{event.preventDefault();installPrompt=event;$('installApp').hidden=false;});
+  addEventListener('appinstalled',()=>{$('installApp').hidden=true;toast('Celestrick adicionado à sua tela inicial.');});
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&state.uid&&!state.demo)window.CelestrickAuth.refreshAccess();});
+  setInterval(()=>{if(!document.hidden&&state.uid&&!state.demo)window.CelestrickAuth.refreshAccess();},60000);
+  setInterval(updateCountdown,30000);
+  addEventListener('storage',event=>{if(state.uid&&event.key?.startsWith(state.prefix)&&['celestrick.hist','celestrick.cfg','celestrick.appliances'].some(key=>event.key.endsWith(key))){const view=state.view;loadData(state.uid);state.view=view;render();toast('Dados atualizados por outra aba deste navegador.');}});
+  $('applyUpdate').addEventListener('click',()=>{if(updateWaiting){applyingUpdate=true;updateWaiting.postMessage({type:'SKIP_WAITING'});}});
+  $('dismissUpdate').addEventListener('click',()=>{$('updateNotice').hidden=true;});
+  if('serviceWorker' in navigator&&/^https?:$/.test(location.protocol)){
+    let refreshing=false;
+    navigator.serviceWorker.addEventListener('controllerchange',()=>{if(refreshing||!applyingUpdate)return;refreshing=true;location.reload();});
+    addEventListener('load',async()=>{try{registration=await navigator.serviceWorker.register('sw.js');const ready=()=>{if(registration.waiting){updateWaiting=registration.waiting;$('updateNotice').hidden=false;}};ready();registration.addEventListener('updatefound',()=>{const worker=registration.installing;worker?.addEventListener('statechange',()=>{if(worker.state==='installed'&&navigator.serviceWorker.controller)ready();});});}catch{}});
+  }
+  try{applyTheme(localStorage.getItem('celestrick.appearance')||'dark',false);}catch{applyTheme('dark',false);}
+  updateConnectivity();
+  window.CelestrickAuth.init({onState:onAuthState}).catch(()=>toast('Não foi possível conectar sua conta agora. Você ainda pode conhecer a demonstração.'));
+})();

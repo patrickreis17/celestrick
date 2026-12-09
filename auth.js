@@ -1,0 +1,553 @@
+/* Celestrick 3.2 — autenticação. Contém somente configurações públicas. */
+(function (global) {
+  'use strict';
+
+  const initialURL = new URL(global.location.href);
+  const initialHash = new URLSearchParams(initialURL.hash.slice(1));
+  const initialType = initialHash.get('type') || initialURL.searchParams.get('type');
+  const initialLinkError = initialHash.get('error_description') || initialURL.searchParams.get('error_description') || initialHash.get('error') || initialURL.searchParams.get('error');
+  const recoveryFromURL = !initialLinkError && ['recovery', 'invite'].includes(initialType);
+  const PROFILE_FIELDS = 'id,nome,plano,cortesia,pro_ate,teste_inicio,teste_fim';
+  const ALLOWED_ACCESS = new Set(['pro', 'teste', 'expirado', 'email_pendente', 'sem_acesso']);
+
+  let client = null;
+  let configuration = null;
+  let listener = null;
+  let observer = function () {};
+  let initialized = false;
+  let destroyed = false;
+  let mode = 'login';
+  let busy = false;
+  let refreshEpoch = 0;
+  let formEpoch = 0;
+  let recoveryPending = recoveryFromURL;
+  let linkErrorPending = Boolean(initialLinkError);
+  let captchaWidget = null;
+  let captchaPromise = null;
+  let captchaLoadTimer = null;
+  let captchaPollTimer = null;
+  let authEventTimer = null;
+  let captchaUIEpoch = 0;
+  let observedUserId = null;
+  const listeners = [];
+  let state = { user: null, profile: null, access: 'sem_acesso', phase: 'loading', error: null };
+
+  const el = id => document.getElementById(id);
+  const snapshot = () => ({ ...state, profile: state.profile ? { ...state.profile } : null });
+
+  function notify(patch) {
+    if (destroyed) return;
+    state = { ...state, ...patch };
+    try { observer(snapshot()); } catch (error) { console.error('Não foi possível atualizar a interface da conta.', error); }
+  }
+
+  function bind(element, event, action) {
+    if (!element) return;
+    element.addEventListener(event, action);
+    listeners.push(() => element.removeEventListener(event, action));
+  }
+
+  function translateError(error) {
+    const code = String(error && error.code || '').toLowerCase();
+    const message = String(error && error.message || error || '').toLowerCase();
+    const known = {
+      invalid_credentials: 'E-mail ou senha incorretos. Confira os dados e tente novamente.',
+      email_not_confirmed: 'Confirme seu e-mail antes de entrar. Confira também a pasta de spam.',
+      user_already_exists: 'Este e-mail já possui uma conta. Entre ou use “Esqueci minha senha”.',
+      email_exists: 'Este e-mail já possui uma conta. Entre ou use “Esqueci minha senha”.',
+      signup_disabled: 'Os novos cadastros estão temporariamente indisponíveis.',
+      over_email_send_rate_limit: 'Aguarde um pouco antes de solicitar outro e-mail.',
+      over_request_rate_limit: 'Muitas tentativas em pouco tempo. Aguarde alguns minutos.',
+      weak_password: 'Escolha uma senha mais forte, com pelo menos 8 caracteres.',
+      same_password: 'Escolha uma senha diferente da senha atual.',
+      captcha_failed: 'A verificação de segurança expirou ou não foi aceita. Faça o desafio novamente.',
+      otp_expired: 'Este link expirou ou já foi utilizado. Solicite um novo link.',
+      session_not_found: 'Sua sessão terminou. Entre novamente para continuar.',
+      refresh_token_not_found: 'Sua sessão terminou. Entre novamente para continuar.',
+      refresh_token_already_used: 'Sua sessão terminou. Entre novamente para continuar.',
+      user_not_found: 'Não foi possível encontrar a conta. Confira o e-mail.',
+      email_address_invalid: 'Digite um endereço de e-mail válido.',
+      email_address_not_authorized: 'Não foi possível enviar o e-mail. O envio desta conta precisa ser verificado.',
+      unexpected_failure: 'Não foi possível concluir agora. Tente novamente em instantes.'
+    };
+    if (known[code]) return known[code];
+    if (/invalid login credentials|invalid credentials/.test(message)) return known.invalid_credentials;
+    if (/email not confirmed/.test(message)) return known.email_not_confirmed;
+    if (/already registered|already been registered|already exists/.test(message)) return known.user_already_exists;
+    if (/captcha|hcaptcha/.test(message)) return known.captcha_failed;
+    if (/expired|invalid.*token|token.*invalid|access_denied/.test(message)) return known.otp_expired;
+    if (/rate limit|too many|for security purposes/.test(message)) return known.over_request_rate_limit;
+    if (/same password|different from the old/.test(message)) return known.same_password;
+    if (/weak password|password should|password.*least/.test(message)) return known.weak_password;
+    if (/fetch|network|timeout|timed out|conexão|internet/.test(message)) return 'Não foi possível conectar. Confira sua internet e tente novamente.';
+    if (/database error saving new user/.test(message)) return 'O cadastro não pôde ser concluído. Tente novamente mais tarde.';
+    return 'Não foi possível concluir esta ação. Tente novamente em instantes.';
+  }
+
+  function feedback(message, type) {
+    const output = el('authFeedback');
+    if (!output) return;
+    output.textContent = message || '';
+    output.hidden = !message;
+    output.dataset.tone = type || 'error';
+    output.setAttribute('role', type === 'success' ? 'status' : 'alert');
+  }
+
+  function setBusy(value) {
+    busy = value;
+    const form = el('authForm');
+    if (form) form.setAttribute('aria-busy', String(value));
+    ['authSubmit', 'authBack', 'forgotPassword', 'authSwitch'].forEach(id => {
+      const node = el(id);
+      if (node && 'disabled' in node) node.disabled = value;
+    });
+    const submit = el('authSubmit');
+    if (submit) submit.textContent = value ? ({ login: 'Entrando…', signup: 'Criando conta…', forgot: 'Enviando…', recovery: 'Salvando…' })[mode] : buttonLabel();
+  }
+
+  function buttonLabel() {
+    return ({ login: 'Entrar na minha conta', signup: 'Criar conta gratuita', forgot: 'Enviar link de recuperação', recovery: 'Salvar nova senha' })[mode];
+  }
+
+  function field(id, wrapper, visible, required) {
+    const input = el(id);
+    const box = el(wrapper);
+    if (box) box.hidden = !visible;
+    if (input) {
+      input.hidden = !visible && !box;
+      input.disabled = !visible;
+      input.required = Boolean(visible && required);
+      input.removeAttribute('aria-invalid');
+    }
+  }
+
+  function setCaptchaHelp(message, retry) {
+    const box = el('captchaHelp');
+    if (!box) return;
+    box.replaceChildren();
+    box.hidden = !message;
+    if (message) box.append(document.createTextNode(message));
+    if (retry) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'text-button captcha-retry';
+      button.textContent = 'Tentar novamente';
+      button.addEventListener('click', () => {
+        captchaPromise = null;
+        resetCaptcha();
+        const script = document.getElementById('celestrick-hcaptcha-script');
+        if (!global.hcaptcha && script) script.remove();
+        prepareCaptcha();
+      });
+      box.append(document.createTextNode(' '), button);
+    }
+  }
+
+  function loadCaptchaAPI() {
+    if (global.hcaptcha && typeof global.hcaptcha.render === 'function') return Promise.resolve(global.hcaptcha);
+    if (captchaPromise) return captchaPromise;
+    captchaPromise = new Promise((resolve, reject) => {
+      let settled = false;
+      const finish = error => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(captchaLoadTimer);
+        clearTimeout(captchaPollTimer);
+        if (error) { captchaPromise = null; reject(error); }
+        else resolve(global.hcaptcha);
+      };
+      global.__celestrickHCaptchaReady = () => finish();
+      captchaLoadTimer = setTimeout(() => finish(new Error('captcha_timeout')), 15000);
+      const poll = () => {
+        if (global.hcaptcha && typeof global.hcaptcha.render === 'function') finish();
+        else if (!settled) captchaPollTimer = setTimeout(poll, 250);
+      };
+      let script = document.getElementById('celestrick-hcaptcha-script');
+      if (!script) {
+        script = document.createElement('script');
+        script.id = 'celestrick-hcaptcha-script';
+        script.src = 'https://js.hcaptcha.com/1/api.js?render=explicit&hl=pt-BR&onload=__celestrickHCaptchaReady';
+        script.async = true;
+        script.defer = true;
+        script.onerror = () => finish(new Error('captcha_network'));
+        document.head.appendChild(script);
+      }
+      poll();
+    });
+    return captchaPromise;
+  }
+
+  async function prepareCaptcha() {
+    const epoch = ++captchaUIEpoch;
+    if (mode === 'recovery' || destroyed) return;
+    const box = el('captchaBox');
+    if (!box) return;
+    box.hidden = false;
+    setCaptchaHelp('Carregando a verificação de segurança…');
+    try {
+      if (!configuration || !configuration.captchaSitekey) throw new Error('captcha_config');
+      const api = await loadCaptchaAPI();
+      if (destroyed || epoch !== captchaUIEpoch || mode === 'recovery') return;
+      if (captchaWidget === null) {
+        captchaWidget = api.render(box, {
+          sitekey: configuration.captchaSitekey,
+          theme: document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light',
+          size: global.matchMedia && global.matchMedia('(max-width: 360px)').matches ? 'compact' : 'normal',
+          callback: () => setCaptchaHelp('Verificação concluída.'),
+          'expired-callback': () => setCaptchaHelp('A verificação expirou. Faça o desafio novamente.'),
+          'error-callback': () => setCaptchaHelp('Não foi possível carregar a verificação. Confira a conexão.', true)
+        });
+      }
+      setCaptchaHelp('Conclua a verificação para continuar.');
+    } catch (_) {
+      if (epoch === captchaUIEpoch && !destroyed) setCaptchaHelp('A verificação não carregou. Confira a conexão ou bloqueadores deste site.', true);
+    }
+  }
+
+  function resetCaptcha() {
+    if (captchaWidget !== null && global.hcaptcha) {
+      try { global.hcaptcha.reset(captchaWidget); } catch (_) {}
+    }
+  }
+
+  function open(nextMode) {
+    if (destroyed || busy) return;
+    mode = ['login', 'signup', 'forgot', 'recovery'].includes(nextMode) ? nextMode : 'login';
+    formEpoch++;
+    if (mode === 'login' || mode === 'signup') linkErrorPending = false;
+    const panel = el('authPanel');
+    const landing = el('landing');
+    if (panel) panel.hidden = false;
+    if (landing) landing.hidden = true;
+    const titles = {
+      login: ['Bom ter você por aqui.', 'Entre para continuar cuidando da sua energia.'],
+      signup: ['Sua energia merece atenção.', 'Crie sua conta e confirme o e-mail para começar as 72 horas de teste.'],
+      forgot: ['Vamos recuperar seu acesso?', 'Digite seu e-mail, conclua a verificação e clique em “Enviar link de recuperação”.'],
+      recovery: ['Crie sua nova senha.', 'Escolha uma senha com pelo menos 8 caracteres e confirme abaixo.']
+    };
+    if (el('authTitle')) el('authTitle').textContent = titles[mode][0];
+    if (el('authDescription')) el('authDescription').textContent = titles[mode][1];
+    field('authName', 'nameField', mode === 'signup', true);
+    field('authEmail', 'emailField', mode !== 'recovery', true);
+    field('authPassword', 'passwordField', mode !== 'forgot', true);
+    field('authPasswordConfirm', 'confirmField', mode === 'signup' || mode === 'recovery', true);
+    if (el('authPassword')) {
+      el('authPassword').autocomplete = mode === 'login' ? 'current-password' : 'new-password';
+      el('authPassword').value = '';
+    }
+    if (el('authPasswordConfirm')) {
+      el('authPasswordConfirm').autocomplete = 'new-password';
+      el('authPasswordConfirm').value = '';
+    }
+    if (el('forgotPassword')) el('forgotPassword').hidden = mode !== 'login';
+    if (el('authSwitch')) {
+      el('authSwitch').hidden = mode === 'recovery';
+      el('authSwitch').textContent = mode === 'login' ? 'Ainda não tem conta? Criar conta' : 'Já tenho uma conta. Entrar';
+    }
+    if (el('captchaBox')) el('captchaBox').hidden = mode === 'recovery';
+    if (el('captchaHelp')) el('captchaHelp').hidden = mode === 'recovery';
+    if (el('authBack')) el('authBack').textContent = mode === 'recovery' ? 'Voltar ao login' : 'Voltar';
+    feedback('');
+    setBusy(false);
+    resetCaptcha();
+    if (mode !== 'recovery') prepareCaptcha();
+    const focusTarget = mode === 'signup' ? el('authName') : mode === 'recovery' ? el('authPassword') : el('authEmail');
+    if (focusTarget) requestAnimationFrame(() => focusTarget.focus({ preventScroll: true }));
+  }
+
+  function clearAuthURL() {
+    const url = new URL(global.location.href);
+    ['code', 'type', 'token_hash', 'error', 'error_code', 'error_description'].forEach(key => url.searchParams.delete(key));
+    const hash = new URLSearchParams(url.hash.slice(1));
+    if (hash.has('access_token') || hash.has('refresh_token') || hash.has('type') || hash.has('error')) url.hash = '';
+    global.history.replaceState(global.history.state, '', url.pathname + url.search + url.hash);
+  }
+
+  function timeout(promise, milliseconds) {
+    let timer;
+    return Promise.race([
+      promise,
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('network timeout')), milliseconds || 20000); })
+    ]).finally(() => clearTimeout(timer));
+  }
+
+  async function refreshAccess() {
+    if (destroyed || !client || linkErrorPending) return snapshot();
+    const epoch = ++refreshEpoch;
+    const current = () => !destroyed && epoch === refreshEpoch;
+    let requestedUserId = null;
+    let validatedUser = null;
+    try {
+      const sessionResult = await timeout(client.auth.getSession());
+      if (!current()) return snapshot();
+      if (sessionResult.error) throw sessionResult.error;
+      const session = sessionResult.data && sessionResult.data.session;
+      if (!session) {
+        observedUserId = null;
+        if (recoveryPending) {
+          recoveryPending = false;
+          linkErrorPending = true;
+          notify({ user: null, profile: null, access: 'sem_acesso', phase: 'anonymous', error: null });
+          open('forgot');
+          feedback('Este link expirou ou já foi utilizado. Solicite um novo link de recuperação.');
+        } else notify({ user: null, profile: null, access: 'sem_acesso', phase: 'anonymous', error: null });
+        return snapshot();
+      }
+      requestedUserId = session.user.id;
+      observedUserId = requestedUserId;
+      // Não conserve o perfil da conta A enquanto a sessão da conta B é verificada.
+      if (state.user && state.user.id !== requestedUserId) {
+        notify({ user: null, profile: null, access: 'sem_acesso', phase: 'loading', error: null });
+      }
+      const userResult = await timeout(client.auth.getUser());
+      if (!current()) return snapshot();
+      if (userResult.error || !userResult.data.user) throw userResult.error || new Error('session expired');
+      const user = userResult.data.user;
+      // O SDK pode receber uma nova sessão de outra aba durante getUser().
+      if (user.id !== requestedUserId) return refreshAccess();
+      validatedUser = user;
+      if (recoveryPending) {
+        notify({ user, profile: null, access: 'sem_acesso', phase: 'recovery', error: null });
+        if (mode !== 'recovery' || (el('authPanel') && el('authPanel').hidden)) open('recovery');
+        return snapshot();
+      }
+      const [accessResult, profileResult] = await timeout(Promise.all([
+        client.rpc('verificar_acesso'),
+        client.from('profiles').select(PROFILE_FIELDS).eq('id', user.id).single()
+      ]));
+      if (!current()) return snapshot();
+      if (accessResult.error) throw accessResult.error;
+      if (profileResult.error) throw profileResult.error;
+      const access = ALLOWED_ACCESS.has(accessResult.data) ? accessResult.data : 'sem_acesso';
+      notify({ user, profile: profileResult.data, access, phase: 'authenticated', error: null });
+      return snapshot();
+    } catch (error) {
+      if (current()) {
+        const sameAccount = !requestedUserId || state.user?.id === requestedUserId;
+        notify({
+          user: validatedUser || (sameAccount ? state.user : null),
+          profile: sameAccount ? state.profile : null,
+          access: 'sem_acesso', phase: 'error', error: translateError(error)
+        });
+      }
+      return snapshot();
+    }
+  }
+
+  function invalid(id, message) {
+    const input = el(id);
+    if (input) { input.setAttribute('aria-invalid', 'true'); input.focus(); }
+    feedback(message);
+    return false;
+  }
+
+  function validate() {
+    ['authName', 'authEmail', 'authPassword', 'authPasswordConfirm'].forEach(id => { if (el(id)) el(id).removeAttribute('aria-invalid'); });
+    if (mode === 'signup') {
+      const name = (el('authName')?.value || '').trim();
+      if (name.length < 2 || name.length > 60) return invalid('authName', 'Digite seu nome com 2 a 60 caracteres.');
+    }
+    if (mode !== 'recovery') {
+      const email = (el('authEmail')?.value || '').trim();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return invalid('authEmail', 'Digite um endereço de e-mail válido.');
+    }
+    if (mode !== 'forgot') {
+      const password = el('authPassword')?.value || '';
+      if (!password) return invalid('authPassword', 'Digite sua senha.');
+      if (mode !== 'login' && password.length < 8) return invalid('authPassword', 'Escolha uma senha com pelo menos 8 caracteres.');
+      if (mode !== 'login' && password !== (el('authPasswordConfirm')?.value || '')) return invalid('authPasswordConfirm', 'As senhas não são iguais. Digite a mesma senha nos dois campos.');
+    }
+    return true;
+  }
+
+  async function submit(event) {
+    event.preventDefault();
+    if (busy || destroyed || !validate()) return;
+    if (!client) { feedback('A conexão com sua conta ainda não está disponível. Recarregue a página.'); return; }
+    const submittingMode = mode;
+    const epoch = ++formEpoch;
+    const current = () => !destroyed && epoch === formEpoch;
+    const email = (el('authEmail')?.value || '').trim();
+    const password = el('authPassword')?.value || '';
+    let token = '';
+    if (mode !== 'recovery') {
+      try { token = captchaWidget !== null && global.hcaptcha ? global.hcaptcha.getResponse(captchaWidget) : ''; } catch (_) {}
+      if (!token) { feedback('Conclua a verificação “Sou humano” antes de continuar.'); prepareCaptcha(); return; }
+    }
+    setBusy(true);
+    feedback('');
+    try {
+      let result;
+      if (submittingMode === 'login') {
+        result = await timeout(client.auth.signInWithPassword({ email, password, options: { captchaToken: token } }));
+      } else if (submittingMode === 'signup') {
+        result = await timeout(client.auth.signUp({ email, password, options: { data: { nome: el('authName').value.trim() }, emailRedirectTo: configuration.siteUrl, captchaToken: token } }));
+      } else if (submittingMode === 'forgot') {
+        result = await timeout(client.auth.resetPasswordForEmail(email, { redirectTo: configuration.siteUrl, captchaToken: token }));
+      } else {
+        const sessionResult = await timeout(client.auth.getSession());
+        if (!sessionResult.data?.session) {
+          throw { code: 'otp_expired' };
+        }
+        result = await timeout(client.auth.updateUser({ password }));
+      }
+      if (!current()) return;
+      if (result.error) throw result.error;
+      if (submittingMode === 'signup') {
+        el('authPassword').value = '';
+        if (el('authPasswordConfirm')) el('authPasswordConfirm').value = '';
+        feedback('Confira sua caixa de entrada e a pasta de spam. Confirme seu e-mail para começar. Se já tiver uma conta, entre ou recupere sua senha.', 'success');
+        if (result.data?.session) await refreshAccess();
+      } else if (submittingMode === 'forgot') {
+        feedback('Se este e-mail estiver cadastrado, você receberá um link para criar uma nova senha. Confira também a pasta de spam.', 'success');
+      } else if (submittingMode === 'recovery') {
+        recoveryPending = false;
+        linkErrorPending = false;
+        clearAuthURL();
+        el('authPassword').value = '';
+        if (el('authPasswordConfirm')) el('authPasswordConfirm').value = '';
+        feedback('Nova senha salva. Estamos abrindo sua conta.', 'success');
+        await refreshAccess();
+      } else {
+        linkErrorPending = false;
+        el('authPassword').value = '';
+        await refreshAccess();
+      }
+    } catch (error) {
+      if (current()) feedback(translateError(error));
+    } finally {
+      if (current()) {
+        setBusy(false);
+        if (submittingMode !== 'recovery') resetCaptcha();
+      }
+    }
+  }
+
+  async function signOut() {
+    refreshEpoch++;
+    formEpoch++;
+    recoveryPending = false;
+    linkErrorPending = false;
+    clearTimeout(authEventTimer);
+    if (client) {
+      const { error } = await timeout(client.auth.signOut({ scope: 'local' }));
+      if (error) throw new Error(translateError(error));
+    }
+    clearAuthURL();
+    setBusy(false);
+    notify({ user: null, profile: null, access: 'sem_acesso', phase: 'anonymous', error: null });
+    return snapshot();
+  }
+
+  async function updateName(value) {
+    const name = String(value || '').trim();
+    if (name.length < 2 || name.length > 60) throw new Error('Digite seu nome com 2 a 60 caracteres.');
+    if (!client || !state.user) throw new Error('Entre na sua conta para alterar o nome.');
+    const userId = state.user.id;
+    const epoch = refreshEpoch;
+    const { data, error } = await timeout(client.from('profiles').update({ nome: name }).eq('id', userId).select(PROFILE_FIELDS).single());
+    if (error) throw new Error(translateError(error));
+    if (!destroyed && epoch === refreshEpoch && state.user?.id === userId) notify({ profile: data });
+    return data;
+  }
+
+  async function back() {
+    if (busy) return;
+    formEpoch++;
+    captchaUIEpoch++;
+    resetCaptcha();
+    if (recoveryPending || mode === 'recovery') {
+      try { await signOut(); open('login'); } catch (error) { feedback(error.message); }
+      return;
+    }
+    if (el('authPanel')) el('authPanel').hidden = true;
+    if (el('landing')) el('landing').hidden = false;
+    feedback('');
+    if (state.user && state.phase === 'authenticated') notify({});
+  }
+
+  async function init(options) {
+    if (initialized) return snapshot();
+    initialized = true;
+    destroyed = false;
+    observer = typeof options?.onState === 'function' ? options.onState : function () {};
+    configuration = global.CELESTRICK_CONFIG;
+    if (el('authForm')) { el('authForm').noValidate = true; bind(el('authForm'), 'submit', submit); }
+    bind(el('forgotPassword'), 'click', event => { event.preventDefault(); open('forgot'); });
+    bind(el('authBack'), 'click', event => { event.preventDefault(); back(); });
+    bind(el('authSwitch'), 'click', event => { event.preventDefault(); open(mode === 'login' ? 'signup' : 'login'); });
+    bind(document, 'click', event => {
+      const button = event.target.closest('[data-auth]');
+      if (button && !button.disabled) { event.preventDefault(); open(button.dataset.auth); }
+    });
+    notify({ phase: 'loading', error: null });
+    if (!configuration?.supabaseUrl || !configuration?.publishableKey || !global.supabase?.createClient) {
+      notify({ user: null, profile: null, access: 'sem_acesso', phase: 'error', error: 'Não foi possível carregar a conexão da sua conta. Confira a internet e recarregue a página.' });
+      return snapshot();
+    }
+    client = global.supabase.createClient(configuration.supabaseUrl, configuration.publishableKey, {
+      auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: 'implicit' }
+    });
+    const { data } = client.auth.onAuthStateChange((event, session) => {
+      if (destroyed) return;
+      if (event === 'SIGNED_OUT') {
+        refreshEpoch++;
+        observedUserId = null;
+        recoveryPending = false;
+        notify({ user: null, profile: null, access: 'sem_acesso', phase: 'anonymous', error: null });
+        return;
+      }
+      if (event === 'PASSWORD_RECOVERY') {
+        recoveryPending = true;
+        linkErrorPending = false;
+        refreshEpoch++;
+        observedUserId = session?.user?.id || null;
+        notify({ user: session?.user || null, profile: null, access: 'sem_acesso', phase: 'recovery', error: null });
+        if (!busy) open('recovery');
+        return;
+      }
+      if (linkErrorPending) return;
+      if (['INITIAL_SESSION', 'SIGNED_IN', 'TOKEN_REFRESHED', 'USER_UPDATED'].includes(event)) {
+        const nextUserId = session?.user?.id || null;
+        if (observedUserId !== nextUserId) {
+          observedUserId = nextUserId;
+          refreshEpoch++;
+          if (state.user && state.user.id !== nextUserId) {
+            notify({ user: null, profile: null, access: 'sem_acesso', phase: 'loading', error: null });
+          }
+        }
+        clearTimeout(authEventTimer);
+        authEventTimer = setTimeout(() => refreshAccess(), 0);
+      }
+    });
+    listener = data.subscription;
+    if (initialLinkError) {
+      clearAuthURL();
+      notify({ user: null, profile: null, access: 'sem_acesso', phase: 'anonymous', error: null });
+      open('forgot');
+      feedback('Este link expirou, já foi utilizado ou não pôde ser validado. Solicite um novo link abaixo.');
+      return snapshot();
+    }
+    if (recoveryPending) {
+      notify({ phase: 'recovery', access: 'sem_acesso', error: null });
+      open('recovery');
+    }
+    return refreshAccess();
+  }
+
+  function destroy() {
+    destroyed = true;
+    refreshEpoch++;
+    formEpoch++;
+    captchaUIEpoch++;
+    clearTimeout(captchaLoadTimer);
+    clearTimeout(captchaPollTimer);
+    clearTimeout(authEventTimer);
+    if (listener) listener.unsubscribe();
+    listeners.splice(0).forEach(remove => remove());
+    if (captchaWidget !== null && global.hcaptcha) { try { global.hcaptcha.remove(captchaWidget); } catch (_) {} }
+    captchaWidget = null;
+  }
+
+  global.CelestrickAuth = Object.freeze({ init, open, signOut, refreshAccess, updateName, getClient: () => client, getSnapshot: snapshot, destroy, translateError });
+})(window);

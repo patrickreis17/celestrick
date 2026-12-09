@@ -1,692 +1,173 @@
 <!doctype html>
-<html lang="pt-BR"><head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Celestrick</title>
-<meta name="theme-color" content="#13233A">
-<link rel="manifest" href="manifest.webmanifest">
-<link rel="icon" type="image/webp" href="icon-192.webp">
-<link rel="apple-touch-icon" href="icon-180.webp">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500;700&display=swap">
-<style>
-/* Layout: single column "meter + bill" workbench, max 720px; sky-blue ground, amber current as the one bold accent */
-:root{
-  --bg:#EEF3F8; --surface:#FFFFFF; --surface-2:#E3EBF3; --line:#CBD7E3;
-  --ink:#13233A; --muted:#5A6B80;
-  --amber:#F0A202; --amber-ink:#5A3A00; --amber-soft:#FFF1CF;
-  --sky:#2E7DD1; --sky-soft:#DCEAF8;
-  --me:#2E7DD1; --bro:#F0A202;
-  --bad:#C2372E; --bad-soft:#FBE3E1; --good:#1F8A5B;
-  --meter-bg:#13233A; --meter-fg:#F7F3E8; --meter-red:#E2513F;
-  --f-display:"Bricolage Grotesque", "Segoe UI", system-ui, sans-serif;
-  --f-body:"Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --f-mono:"JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
-}
-@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
-  --bg:#0D1726; --surface:#15233A; --surface-2:#1C2D47; --line:#2A3E5C;
-  --ink:#E8EEF6; --muted:#93A4BB;
-  --amber:#FFB627; --amber-ink:#FFE2A3; --amber-soft:#3A2C0C;
-  --sky:#6AAEF5; --sky-soft:#1A3354;
-  --me:#6AAEF5; --bro:#FFB627;
-  --bad:#FF7A6E; --bad-soft:#3D1D1D; --good:#4CC28B;
-  --meter-bg:#060C16; --meter-fg:#F7F3E8; --meter-red:#FF6B57;
-  color-scheme:dark}}
-:root[data-theme="dark"]{
-  --bg:#0D1726; --surface:#15233A; --surface-2:#1C2D47; --line:#2A3E5C;
-  --ink:#E8EEF6; --muted:#93A4BB;
-  --amber:#FFB627; --amber-ink:#FFE2A3; --amber-soft:#3A2C0C;
-  --sky:#6AAEF5; --sky-soft:#1A3354;
-  --me:#6AAEF5; --bro:#FFB627;
-  --bad:#FF7A6E; --bad-soft:#3D1D1D; --good:#4CC28B;
-  --meter-bg:#060C16; --meter-fg:#F7F3E8; --meter-red:#FF6B57;
-  color-scheme:dark}
+<html lang="pt-BR" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#0b111b">
+  <meta name="referrer" content="no-referrer">
+  <meta name="description" content="Controle seu consumo, divida a conta de energia e acompanhe cada mês com o Celestrick.">
+  <title>Celestrick · Sua energia. Seu controle.</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" type="image/webp" href="icon-192.webp">
+  <link rel="apple-touch-icon" href="icon-180.webp">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,600;12..96,700;12..96,800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+  <script defer src="vendor/supabase.js"></script>
+  <script defer src="config.js"></script>
+  <script defer src="core.js"></script>
+  <script defer src="auth.js"></script>
+  <script defer src="tips.js"></script>
+  <script defer src="exports.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <svg class="icon-defs" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs>
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="m3 10 9-7 9 7M5 9v11h14V9M9 20v-7h6v7"/></symbol>
+    <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 10a9 9 0 1 1 2.4 8.1M3 4v6h6M12 7v5l3 2"/></symbol>
+    <symbol id="i-calculator" viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="3"/><path d="M8 6h8M8 10h1m6 0h1M8 14h1m6 0h1M8 18h1m6 0h1"/></symbol>
+    <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20h16M6 16v-5m6 5V4m6 12V8"/></symbol>
+    <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/></symbol>
+    <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 21v-3a6 6 0 0 1 12 0v3M16 4a4 4 0 0 1 0 8m2 3a5 5 0 0 1 3 5v1"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 15.5A8.5 8.5 0 0 1 8.5 4a8.5 8.5 0 1 0 11.5 11.5Z"/></symbol>
+    <symbol id="i-zap" viewBox="0 0 24 24"><path d="m13 2-9 12h7l-1 8 10-13h-7l1-7Z"/></symbol>
+    <symbol id="i-lightning" viewBox="0 0 24 24"><path d="m13 2-9 12h7l-1 8 10-13h-7l1-7Z"/></symbol>
+    <symbol id="i-arrow-right" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></symbol>
+    <symbol id="i-arrow-left" viewBox="0 0 24 24"><path d="M20 12H4m6 6-6-6 6-6"/></symbol>
+    <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="M12 20V4m-6 6 6-6 6 6"/></symbol>
+    <symbol id="i-arrow-down" viewBox="0 0 24 24"><path d="M12 4v16m-6-6 6 6 6-6"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+    <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m5 9 7 7 7-7"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+    <symbol id="i-check-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V4m-5 5 5-5 5 5M4 15v5h16v-5"/></symbol>
+    <symbol id="i-share" viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m9 10 6-3M9 14l6 3"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 2H5v20h14V7Zm0 0v6h5M8 12h8m-8 4h8"/></symbol>
+    <symbol id="i-wallet" viewBox="0 0 24 24"><path d="M20 7H4a2 2 0 0 1 0-4h15v4M3 6v14h18V7M21 11h-7v5h7"/><path d="M17 13.5h.01"/></symbol>
+    <symbol id="i-credit-card" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M2 9h20M6 15h4"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="m12 2 9 4v6c0 5-9 10-9 10S3 17 3 12V6Z"/><path d="m8 11 3 3 5-5"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V6a4 4 0 0 1 8 0v4m-4 5v2"/></symbol>
+    <symbol id="i-mail" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 6 9 7 9-7"/></symbol>
+    <symbol id="i-bulb" viewBox="0 0 24 24"><path d="M9 18h6m-5 3h4M9 15a7 7 0 1 1 6 0v3H9Z"/></symbol>
+    <symbol id="i-plug" viewBox="0 0 24 24"><path d="M8 2v6m8-6v6M5 8h14v4a7 7 0 0 1-14 0Zm7 11v3"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><path d="M12 3v3m0 12v3M3 12h3m12 0h3M5.6 5.6l2.2 2.2m8.4 8.4 2.2 2.2m-12.8 0 2.2-2.2m8.4-8.4 2.2-2.2"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10v.01"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="m12 3 10 18H2Zm0 6v5m0 3v.01"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 7v5h-5M4 17v-5h5M19 7a8 8 0 0 0-14-2M5 17a8 8 0 0 0 14 2"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="m15 4 5 5M4 20l5-1L21 7a3.5 3.5 0 0 0-5-5L4 14Zm0 0h16"/></symbol>
+    <symbol id="i-logout" viewBox="0 0 24 24"><path d="M9 4H4v16h5M10 12h11m-5-5 5 5-5 5"/></symbol>
+    <symbol id="i-trend-up" viewBox="0 0 24 24"><path d="m3 17 7-7 4 4 7-9m-6 0h6v6"/></symbol>
+    <symbol id="i-trend-down" viewBox="0 0 24 24"><path d="m3 7 7 7 4-4 7 9m-6 0h6v-6"/></symbol>
+    <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 2v6m10-6v6M3 11h18M7 15h2m4 0h2m-8 3h2"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
+    <symbol id="i-sparkles" viewBox="0 0 24 24"><path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5ZM20 2v4m-2-2h4"/></symbol>
+    <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/></symbol>
+    <symbol id="i-wifi" viewBox="0 0 24 24"><path d="M2 8a16 16 0 0 1 20 0M5 12a11 11 0 0 1 14 0M8 16a6 6 0 0 1 8 0M12 20h.01"/></symbol>
+    <symbol id="i-fan" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M11 10C2 7 7 1 12 3c3 1 1 5 1 7m1 1c3-9 9-4 7 1-1 3-5 1-7 1m-1 1c9 3 4 9-1 7-3-1-1-5-1-7m-1-1c-3 9-9 4-7-1 1-3 5-1 7-1"/></symbol>
+    <symbol id="i-fridge" viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="19" rx="2"/><path d="M5 9h14M8 5v1m0 7v3M8 21v1m8-1v1"/></symbol>
+    <symbol id="i-drop" viewBox="0 0 24 24"><path d="M12 2S4 11 4 15a8 8 0 0 0 16 0c0-4-8-13-8-13Zm-4 13a4 4 0 0 0 4 4"/></symbol>
+    <symbol id="i-monitor" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8m-4-4v4"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+    <symbol id="i-trend" viewBox="0 0 24 24"><path d="m3 17 7-7 4 4 7-9m-6 0h6v6"/></symbol>
+    <symbol id="i-lightbulb" viewBox="0 0 24 24"><path d="M9 18h6m-5 3h4M9 15a7 7 0 1 1 6 0v3H9Z"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
+  </defs></svg>
 
-*[hidden]{display:none!important}
-*{box-sizing:border-box}
-.header-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-#themeToggle{font-size:12px;padding:7px 10px}
-:root[data-theme="light"]{color-scheme:light}
-body{background:var(--bg);color:var(--ink);font-family:var(--f-body);font-size:15px;line-height:1.5;
-  padding-left:max(16px, env(safe-area-inset-left, 0px));padding-right:max(16px, env(safe-area-inset-right, 0px));padding-block:0 48px}
-.wrap{max-width:720px;margin:0 auto;display:flex;flex-direction:column;gap:20px}
-h1,h2,h3{font-family:var(--f-display);margin:0;text-wrap:balance;letter-spacing:-.01em}
-button,input,select{font:inherit;color:inherit}
-:focus-visible{outline:3px solid var(--sky);outline-offset:2px;border-radius:8px}
-.num{font-variant-numeric:tabular-nums}
-
-/* header */
-header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-top:20px;flex-wrap:wrap}
-.brand{display:flex;align-items:center;gap:10px}
-.brand h1{font-size:30px;font-weight:800}
-.brand h1 span{color:var(--amber)}
-.brand small{display:block;color:var(--muted);font-size:12.5px;font-family:var(--f-body);font-weight:500;letter-spacing:0}
-.sync{font-size:12px;color:var(--muted);display:flex;align-items:center;gap:6px}
-.dot{width:8px;height:8px;border-radius:50%;background:var(--muted)}
-.dot.on{background:var(--good)}
-
-/* tabs */
-nav{display:flex;gap:4px;background:var(--surface-2);padding:4px;border-radius:12px}
-nav button{flex:1;border:0;background:transparent;padding:10px 8px;border-radius:9px;font-weight:600;cursor:pointer;color:var(--muted)}
-nav button[aria-selected="true"]{background:var(--surface);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.08)}
-
-/* panels */
-.panel{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:20px;display:flex;flex-direction:column;gap:16px}
-.panel-head{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap}
-.panel-head h2{font-size:20px;font-weight:700}
-.eyebrow{font-size:11.5px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);font-weight:600}
-
-.grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-@media (max-width:520px){.grid2{grid-template-columns:1fr}}
-.field{display:flex;flex-direction:column;gap:6px;min-width:0}
-.field label{font-size:13px;font-weight:600}
-.field .hint{font-size:12px;color:var(--muted)}
-.inp{display:flex;align-items:center;background:var(--bg);border:1.5px solid var(--line);border-radius:10px;overflow:hidden}
-.inp:focus-within{border-color:var(--sky)}
-.inp span{padding:0 10px;color:var(--muted);font-size:13px;font-weight:600;white-space:nowrap}
-.inp input{flex:1;min-width:0;border:0;background:transparent;padding:11px 12px;font-size:16px;font-variant-numeric:tabular-nums;outline:none}
-.inp span + input{padding-left:0}
-input[type="month"]{border:1.5px solid var(--line);background:var(--bg);border-radius:10px;padding:10px 12px;font-size:15px}
-
-/* meter odometer */
-.meter{background:var(--meter-bg);border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:12px;color:var(--meter-fg)}
-.meter-row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
-.odo{display:flex;gap:3px;font-family:var(--f-mono);font-weight:700;font-size:26px}
-.odo b{display:inline-flex;width:1.05em;height:1.5em;align-items:center;justify-content:center;background:#1F2C40;border-radius:4px;box-shadow:inset 0 -6px 8px rgba(0,0,0,.35),inset 0 6px 8px rgba(0,0,0,.35)}
-.odo b.dec{background:var(--meter-red);color:#fff}
-.meter .lbl{font-size:12px;letter-spacing:.08em;text-transform:uppercase;opacity:.75}
-.meter .big{font-family:var(--f-display);font-size:28px;font-weight:800}
-.meter .big small{font-size:14px;font-weight:600;opacity:.75;margin-left:4px}
-.meter .err{color:#FFB4A9;font-size:13px}
-
-/* buttons */
-.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;border-radius:10px;padding:11px 16px;font-weight:600;cursor:pointer;border:1.5px solid var(--line);background:var(--surface);transition:transform .08s}
-.btn:active{transform:scale(.98)}
-.btn.primary{background:var(--amber);border-color:var(--amber);color:#1B1300}
-.btn.ghost{background:transparent}
-.btn.sky{background:var(--sky-soft);border-color:transparent;color:var(--ink)}
-.btn.danger{color:var(--bad);border-color:var(--bad)}
-.btn[disabled]{opacity:.55;cursor:default}
-.btn svg{width:18px;height:18px;flex:none}
-.row{display:flex;gap:10px;flex-wrap:wrap}
-.row .btn{flex:1 1 auto}
-
-.notice{border-radius:10px;padding:10px 12px;font-size:13.5px;display:flex;gap:10px;align-items:flex-start;justify-content:space-between;flex-wrap:wrap}
-.notice.ex{background:var(--amber-soft);color:var(--amber-ink)}
-.notice.err{background:var(--bad-soft);color:var(--bad)}
-.notice.info{background:var(--sky-soft)}
-.notice button{background:none;border:0;font-weight:700;text-decoration:underline;cursor:pointer;color:inherit;padding:0}
-
-/* segmented */
-.seg{display:inline-flex;background:var(--surface-2);border-radius:10px;padding:3px;gap:3px;flex-wrap:wrap}
-.seg button{border:0;background:transparent;padding:8px 12px;border-radius:8px;font-size:13px;font-weight:600;cursor:pointer;color:var(--muted)}
-.seg button[aria-pressed="true"]{background:var(--surface);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.08)}
-
-/* result */
-.result{background:var(--surface);border:1px solid var(--line);border-radius:16px;overflow:hidden}
-.result-top{padding:20px;display:flex;flex-direction:column;gap:14px}
-.splitbar{display:flex;height:14px;border-radius:7px;overflow:hidden;background:var(--surface-2)}
-.splitbar i{display:block;height:100%;transition:width .4s ease}
-.splitbar i.me{background:var(--me)}
-.splitbar i.bro{background:var(--bro)}
-.people{display:grid;grid-template-columns:1fr 1fr;border-top:1px solid var(--line)}
-@media (max-width:520px){.people{grid-template-columns:1fr}}
-.person{padding:18px 20px;display:flex;flex-direction:column;gap:10px;min-width:0}
-.person + .person{border-left:1px solid var(--line)}
-@media (max-width:520px){.person + .person{border-left:0;border-top:1px solid var(--line)}}
-.person .who{display:flex;align-items:center;gap:8px;font-weight:600}
-.person .who i{width:10px;height:10px;border-radius:3px;display:block}
-.person .total{font-family:var(--f-display);font-size:34px;font-weight:800;line-height:1.05}
-.lines{display:flex;flex-direction:column;gap:4px;font-size:13.5px}
-.lines div{display:flex;justify-content:space-between;gap:8px;color:var(--muted)}
-.lines div b{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
-.facts{display:flex;gap:18px;flex-wrap:wrap;font-size:13px;color:var(--muted)}
-.facts b{color:var(--ink);font-variant-numeric:tabular-nums}
-.result-actions{padding:16px 20px;border-top:1px solid var(--line);background:var(--surface-2)}
-.empty{padding:28px 20px;text-align:center;color:var(--muted)}
-
-/* history */
-.hist{display:flex;flex-direction:column;gap:10px}
-.hitem{border:1px solid var(--line);border-radius:12px;padding:14px 16px;display:grid;grid-template-columns:1fr auto;gap:8px 12px;align-items:center}
-.hitem h3{font-size:17px;font-weight:700;text-transform:capitalize}
-.hitem .meta{font-size:12.5px;color:var(--muted)}
-.hitem .vals{display:flex;gap:14px;flex-wrap:wrap;font-size:13.5px;grid-column:1/-1}
-.hitem .vals span{display:flex;align-items:center;gap:6px}
-.hitem .vals i{width:8px;height:8px;border-radius:2px;display:block}
-.hitem .acts{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
-.hitem .acts .btn{padding:7px 10px;font-size:13px}
-.chart{display:flex;align-items:flex-end;gap:6px;height:120px;padding-top:8px;overflow-x:auto}
-.chart .col{flex:1 0 34px;display:flex;flex-direction:column;align-items:center;gap:4px;height:100%;justify-content:flex-end}
-.chart .stack{width:100%;max-width:38px;display:flex;flex-direction:column-reverse;border-radius:5px 5px 2px 2px;overflow:hidden}
-.chart .stack i{display:block}
-.chart small{font-size:11px;color:var(--muted)}
-
-.toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom, 0px));transform:translateX(-50%) translateY(20px);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;font-weight:600;font-size:14px;opacity:0;pointer-events:none;transition:all .25s;z-index:20;max-width:calc(100% - 32px)}
-.toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
-.spin{width:16px;height:16px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:sp .7s linear infinite}
-@keyframes sp{to{transform:rotate(360deg)}}
-@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
-footer{font-size:12px;color:var(--muted);text-align:center}
-
-[hidden]{display:none!important} nav{flex-wrap:wrap} nav button{min-width:85px}.hero{background:#13233A;color:#fff;border-radius:18px;padding:24px}.hero p{color:#c8d8eb}.hero h2{font-size:30px}.metric{background:var(--bg);border-radius:12px;padding:14px}.metric strong{display:block;font-size:25px}.toolinput{width:100%;padding:10px;border:1px solid var(--line);border-radius:9px;background:var(--bg)}.muted{color:var(--muted)}
-</style>
-<style>#accountGate{max-width:720px;margin:20px auto}#accountGate input{width:100%;padding:12px;border:1px solid var(--line);border-radius:9px;background:var(--surface)}#accountGate form{display:grid;gap:10px}#accountGate [hidden]{display:none!important}#accountGate .btn{margin:3px 0}.wrap[hidden]{display:none!important}</style>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="https://js.hcaptcha.com/1/api.js?render=explicit" async defer></script></head><body>
-<section id="accountGate" class="panel"><div class="brand"><img src="icon-192.webp" width="48" height="48" alt=""><h1>Celestrick</h1></div><h2>Sua energia. Seu controle.</h2><p id="accountStatus" role="status">Controle, divida e economize. Experimente 72 horas após confirmar seu e-mail.</p><div id="authControls"><div class="row"><button class="btn primary" id="loginMode">Entrar</button><button class="btn" id="signupMode">Criar conta</button><button class="btn" id="demoMode">Ver demonstração</button></div><form id="authForm" hidden><input id="authName" placeholder="Seu nome" autocomplete="name" hidden><input id="authEmail" type="email" placeholder="Seu e-mail" autocomplete="email"><input id="authPass" type="password" placeholder="Senha (mínimo 8 caracteres)" autocomplete="current-password"><div id="captchaBox"></div><button class="btn primary" id="authSubmit">Entrar</button><button class="btn ghost" type="button" id="forgotMode">Esqueci minha senha</button></form></div><div class="row"><button class="btn" id="logout" hidden>Sair</button><button class="btn" id="backAuth" hidden>Voltar ao login</button><button class="btn" id="importOld" hidden>Importar histórico antigo deste aparelho</button></div><p class="muted">Conexão HTTPS · Cadastro com confirmação de e-mail. Aplicativo independente, sem vínculo com a Celesc. <a href="https://www.celesc.com.br/">Site oficial da Celesc</a></p></section>
-
-
-<div class="wrap" id="mainApp" hidden>
-  <header>
-    <div class="brand">
-      <svg width="40" height="40" viewBox="0 0 40 40" aria-hidden="true">
-        <rect width="40" height="40" rx="11" fill="var(--ink)"/>
-        <path d="M22.5 6 11 22.5h7.5L16.5 34 29 16.5h-7.6z" fill="var(--amber)"/>
-        <circle cx="30.5" cy="9.5" r="2" fill="var(--sky)"/>
-      </svg>
-      <div><h1>Celes<span>trick</span></h1><small>Sua energia. Seu controle.</small></div>
+  <header id="siteHeader" class="site-header">
+    <div class="brand" aria-label="Celestrick, sua energia, seu controle">
+      <span class="brand-mark"><svg viewBox="0 0 40 40" aria-hidden="true"><path d="m23 5-13 18h10l-3 12 14-19H21Z" fill="currentColor"/><circle cx="31" cy="8" r="2" fill="#83caff"/></svg></span>
+      <div><span class="brand-name">Celes<span>trick</span></span><span class="brand-tagline">SUA ENERGIA. SEU CONTROLE.</span></div>
     </div>
-    <div class="header-tools"><button class="btn" id="themeToggle" type="button">Apagar luz</button><div class="sync" id="sync"><i class="dot" id="syncDot"></i><span id="syncTxt">Conectando…</span></div></div>
+    <div class="header-actions">
+      <span id="connectionStatus" class="connection-status"><span class="status-dot"></span>Verificando conexão</span>
+      <button id="installApp" class="button ghost small" type="button" hidden><svg class="icon"><use href="#i-download"/></svg>Instalar</button>
+      <button id="themeToggle" class="theme-toggle" type="button" aria-label="Acender luz"><svg class="icon"><use href="#i-sun"/></svg><span>Acender luz</span></button>
+    </div>
   </header>
 
-  <nav role="tablist"><button role="tab" id="tab-home" aria-selected="false" data-view="home">Início</button>
-    <button role="tab" id="tab-calc" aria-selected="true" data-view="calc">Calcular</button>
-    <button role="tab" id="tab-hist" aria-selected="false" data-view="hist">Histórico</button>
-    <button role="tab" id="tab-cfg" aria-selected="false" data-view="cfg">Ajustes</button>
-  <button role="tab" id="tab-tools" aria-selected="false" data-view="tools">Ferramentas</button></nav>
-
-  <section id="view-home" hidden style="flex-direction:column;gap:16px">
-  <div class="hero"><small>CELESTRICK 3.1</small><h2>Sua conta de luz, dividida de forma justa.</h2><p>Controle, divida e economize. Experimente sem cadastro.</p><button class="btn primary" id="startCalc">Calcular minha conta</button></div>
-  <div class="panel"><h2>Seu painel</h2><div id="dashMonth" class="muted"></div><div class="grid2"><div class="metric">Sua última conta<strong id="dashValue">—</strong></div><div class="metric">Seu consumo<strong id="dashKwh">—</strong></div><div class="metric">Em aberto (outra casa)<strong id="dashOpen">—</strong></div><div class="metric">Variação de consumo<strong id="dashChange">—</strong></div></div><button class="btn" id="goHistory">Ver histórico</button></div>
-  <div class="panel"><h2>Conheça o Celestrick</h2><p>Calculadora, histórico, comprovantes e ferramentas de economia.</p><p class="muted">O acesso é validado pela sua conta. Pagamentos ainda não disponíveis.</p></div></section>
-  <section id="view-tools" hidden style="flex-direction:column;gap:16px">
-  <div class="panel"><h2>Previsão da conta</h2><div class="grid2"><label>Dias decorridos<input class="toolinput" id="pd" type="number" min="1" value="15"></label><label>Dias do ciclo<input class="toolinput" id="pc" type="number" min="1" value="30"></label><label>Consumo até agora (kWh)<input class="toolinput" id="pk" type="number" min="0" value="90"></label><label>Tarifa (R$/kWh)<input class="toolinput" id="pt" type="number" min="0" step="0.01" value="0.95"></label><label>Taxas estimadas (R$)<input class="toolinput" id="pf" type="number" min="0" value="0"></label></div><div class="metric" id="prediction" aria-live="polite"></div><small class="muted">Estimativa considerando o mesmo ritmo de consumo.</small></div>
-  <div class="panel"><h2>Simulador de aparelhos</h2><div class="grid2"><label>Aparelho<input class="toolinput" id="an" value="Chuveiro"></label><label>Potência (W)<input class="toolinput" id="aw" type="number" min="0" value="5500"></label><label>Horas por dia<input class="toolinput" id="ah" type="number" min="0" max="24" step="0.1" value="0.5"></label><label>Dias de uso<input class="toolinput" id="ad" type="number" min="0" max="31" value="30"></label><label>Tarifa (R$/kWh)<input class="toolinput" id="at" type="number" min="0" step="0.01" value="0.95"></label></div><div class="metric" id="appliance" aria-live="polite"></div><button class="btn primary" id="addAppliance">Adicionar aparelho</button><div id="applianceList"></div><strong id="applianceTotal"></strong></div></section>
-  <!-- CALC -->
-  <section id="view-calc" style="display:flex;flex-direction:column;gap:20px">
-    <div class="notice ex" id="exNote"><span>Estes são valores de exemplo. Troque pelos números do seu talão e do seu relógio.</span><button id="clearEx" type="button">Limpar exemplo</button></div>
-
-    <div class="panel">
-      <div class="panel-head">
-        <h2>Seu relógio</h2>
-        <div class="field" style="flex-direction:row;align-items:center;gap:8px"><label for="mes">Mês</label><input type="month" id="mes"></div>
+  <section id="landing" class="landing" aria-label="Conheça o Celestrick">
+    <div class="landing-grid">
+      <div class="landing-copy">
+        <span class="chip"><span class="status-dot amber"></span>MENOS CONTAS. MAIS CLAREZA.</span>
+        <h1>Sua energia,<br><span>bem dividida.</span></h1>
+        <p>Entenda seu consumo, saiba quanto cada pessoa paga e acompanhe sua evolução. Cada mês, tudo no lugar.</p>
+        <div class="landing-actions"><button class="button primary" type="button" data-auth="signup">Experimentar 72 horas<svg class="icon"><use href="#i-arrow-right"/></svg></button><button class="button secondary" type="button" id="demoButton">Conhecer demonstração</button></div>
+        <p class="landing-note">Sem cartão de crédito. Seu teste começa após confirmar o e-mail.</p>
+        <div class="landing-login">Já tem uma conta? <button class="link" type="button" data-auth="login">Entrar no Celestrick <span aria-hidden="true">↗</span></button></div>
+        <div class="landing-features"><span><svg class="icon"><use href="#i-calculator"/></svg>Divisão por consumo</span><span><svg class="icon"><use href="#i-chart"/></svg>Histórico visual</span><span><svg class="icon"><use href="#i-share"/></svg>Resumo para compartilhar</span></div>
       </div>
-      <div class="grid2">
-        <div class="field">
-          <label for="ant">Leitura anterior</label>
-          <div class="inp"><input id="ant" inputmode="decimal" autocomplete="off" placeholder="ex.: 12450"><span>kWh</span></div>
-          <span class="hint" id="antHint">O que o relógio marcava no mês passado</span>
+      <div class="landing-art" aria-label="Visão ilustrativa dos recursos do aplicativo">
+        <div class="energy-orbit orbit-one"></div><div class="energy-orbit orbit-two"></div>
+        <div class="preview-card">
+          <div class="preview-top"><span class="eyebrow">VISÃO DO SEU CONSUMO</span><span class="mini-zap"><svg class="icon"><use href="#i-zap"/></svg></span></div>
+          <h2>Clareza em cada<br>quilowatt-hora.</h2>
+          <div class="illustrative-chart" aria-hidden="true"><span style="--bar:36%"></span><span style="--bar:58%"></span><span style="--bar:47%"></span><span style="--bar:76%"></span><span style="--bar:60%"></span><span style="--bar:43%"></span></div>
+          <p class="text-small muted">Visualização ilustrativa. No seu painel, entram somente os seus registros.</p>
+          <div class="preview-bottom"><span><svg class="icon"><use href="#i-users"/></svg>Uma conta. Cada parte no lugar.</span><svg class="icon"><use href="#i-check-circle"/></svg></div>
         </div>
-        <div class="field">
-          <label for="atu">Leitura atual</label>
-          <div class="inp"><input id="atu" inputmode="decimal" autocomplete="off" placeholder="ex.: 12630"><span>kWh</span></div>
-          <span class="hint">O que o relógio marca hoje</span>
-        </div>
-      </div>
-      <div class="meter" aria-live="polite">
-        <div class="meter-row">
-          <div><div class="lbl">Leitura atual</div><div class="odo" id="odo"></div></div>
-          <div style="text-align:right"><div class="lbl">Você gastou</div><div class="big num" id="meuKwhBig">—</div></div>
-        </div>
-        <div class="err" id="meterErr" hidden></div>
+        <div class="floating-chip"><span class="floating-icon"><svg class="icon"><use href="#i-bulb"/></svg></span><div><strong>Pequenas escolhas.</strong><span>Mais controle para economizar.</span></div></div>
       </div>
     </div>
-
-    <div class="panel">
-      <div class="panel-head">
-        <h2>Talão de luz</h2>
-        <span class="eyebrow">Uma conta para as duas casas</span>
-        <button class="btn sky" type="button" id="sendPdf">Enviar talão em PDF</button><input type="file" id="pdfInput" accept="application/pdf,.pdf" hidden>
-      </div>
-      <div class="grid2">
-        <div class="field">
-          <label for="kwhTot">Consumo total da conta</label>
-          <div class="inp"><input id="kwhTot" inputmode="decimal" autocomplete="off" placeholder="ex.: 340"><span>kWh</span></div>
-          <span class="hint">O consumo do mês no talão, não a leitura do medidor</span>
-        </div>
-        <div class="field">
-          <label for="vTot">Valor total a pagar</label>
-          <div class="inp"><span>R$</span><input id="vTot" inputmode="decimal" autocomplete="off" placeholder="ex.: 389,50"></div>
-        </div>
-        <div class="field">
-          <label for="cosip">COSIP (iluminação pública)</label>
-          <div class="inp"><span>R$</span><input id="cosip" inputmode="decimal" autocomplete="off" placeholder="ex.: 32,10"></div>
-          <span class="hint">Dividida meio a meio</span>
-        </div>
-        <div class="field">
-          <label for="band">Bandeira tarifária</label>
-          <div class="inp"><span>R$</span><input id="band" inputmode="decimal" autocomplete="off" placeholder="0,00 se for verde"></div>
-          <span class="hint" id="bandHint">Dividida meio a meio</span>
-        </div>
-        <div class="field">
-          <label for="outros">Outros valores (opcional)</label>
-          <div class="inp"><span>R$</span><input id="outros" inputmode="decimal" autocomplete="off" placeholder="multa, juros, doação…"></div>
-          <span class="hint">Também divididos meio a meio</span>
-        </div>
-        <div class="field">
-          <label>Como dividir a bandeira</label>
-          <div class="seg" role="group" aria-label="Divisão da bandeira">
-            <button type="button" data-band="meio" aria-pressed="true">Meio a meio</button>
-            <button type="button" data-band="prop" aria-pressed="false">Pelo consumo</button>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <div class="result" id="result"></div>
+    <div class="landing-bottom"><span>Celestrick 3.2</span><span>Aplicativo independente de gestão de energia.</span><a href="https://www.celesc.com.br/" target="_blank" rel="noopener noreferrer">Serviços oficiais da Celesc <span aria-hidden="true">↗</span></a></div>
   </section>
 
-  <!-- HISTORY -->
-  <section id="view-hist" hidden style="flex-direction:column;gap:20px">
-    <div class="panel">
-      <div class="panel-head"><h2>Meses salvos</h2><span class="eyebrow" id="histCount"></span></div>
-      <div id="chartBox"></div>
-      <div class="hist" id="histList"></div>
+  <section id="authPanel" class="auth-panel" hidden aria-labelledby="authTitle">
+    <button id="authBack" class="button ghost small auth-back" type="button"><svg class="icon"><use href="#i-arrow-left"/></svg>Voltar</button>
+    <div class="auth-card">
+      <div class="auth-heading"><span class="auth-mark"><svg class="icon"><use href="#i-zap"/></svg></span><span class="eyebrow">SEU ESPAÇO NO CELESTRICK</span><h1 id="authTitle">Bom ter você de volta.</h1><p id="authDescription" class="muted">Entre na sua conta para continuar.</p></div>
+      <form id="authForm">
+        <div class="field" id="nameField" hidden><label for="authName">Seu nome</label><input id="authName" autocomplete="name" maxlength="60" placeholder="Como podemos chamar você?"></div>
+        <div class="field" id="emailField"><label for="authEmail">E-mail</label><input id="authEmail" type="email" autocomplete="email" inputmode="email" placeholder="voce@exemplo.com" required></div>
+        <div class="field" id="passwordField"><label for="authPassword">Senha</label><input id="authPassword" type="password" autocomplete="current-password" minlength="8" placeholder="Sua senha" required></div>
+        <div class="field" id="confirmField" hidden><label for="authPasswordConfirm">Confirme a nova senha</label><input id="authPasswordConfirm" type="password" autocomplete="new-password" minlength="8" placeholder="Digite a senha novamente"></div>
+        <button id="forgotPassword" class="link forgot-link" type="button">Esqueci minha senha</button>
+        <div class="captcha-area"><div id="captchaBox"></div><p id="captchaHelp" class="hint">Conclua a verificação de segurança para continuar.</p></div>
+        <p id="authFeedback" class="feedback" role="status" aria-live="polite"></p>
+        <button id="authSubmit" class="button primary full-width" type="submit">Entrar<svg class="icon"><use href="#i-arrow-right"/></svg></button>
+      </form>
+      <button id="authSwitch" class="link auth-switch" type="button">Ainda não tem conta? Começar teste grátis</button>
     </div>
+    <p class="auth-footnote"><svg class="icon"><use href="#i-lock"/></svg>Seu acesso, no seu controle.</p>
   </section>
 
-  <!-- SETTINGS -->
-  <section id="view-cfg" hidden style="flex-direction:column;gap:20px">
-    <div class="panel">
-      <div class="panel-head"><h2>Quem divide a conta</h2></div>
-      <div class="grid2">
-        <div class="field"><label for="nomeMe">Dono do relógio</label><div class="inp"><input id="nomeMe" maxlength="24" placeholder="Eu"></div></div>
-        <div class="field"><label for="nomeBro">A outra casa</label><div class="inp"><input id="nomeBro" maxlength="24" placeholder="Irmão"></div></div>
-      </div>
-      <div class="row"><button class="btn primary" type="button" id="saveCfg">Salvar nomes</button></div>
-    </div>
-    <div class="panel">
-      <div class="panel-head"><h2>Como a conta é feita</h2></div>
-      <div class="lines" style="font-size:14px;gap:8px;color:var(--ink)">
-        <p style="margin:0">1. Seu consumo = leitura atual − leitura anterior do seu relógio.</p>
-        <p style="margin:0">2. Consumo da outra casa = consumo total da conta − seu consumo.</p>
-        <p style="margin:0">3. Valor da energia = total a pagar − COSIP − bandeira − outros. Dividindo pelo consumo total sai o preço médio do kWh.</p>
-        <p style="margin:0">4. Cada um paga os seus kWh × esse preço, mais metade da COSIP e dos outros valores. A bandeira vai meio a meio ou pelo consumo, como vocês escolherem.</p>
-        <p style="margin:0">5. A parte da outra casa é o que sobra do total. A soma sempre fecha com o talão, centavo por centavo.</p>
-      </div>
-    </div>
-  </section>
+  <div id="workspace" class="workspace" hidden>
+    <aside id="sidebar" class="sidebar" aria-label="Menu principal">
+      <p class="nav-eyebrow">SEU PAINEL</p>
+      <nav class="app-nav" aria-label="Navegação do aplicativo">
+        <button type="button" data-view="home" class="nav-item" aria-current="page"><span class="nav-icon"><svg class="icon"><use href="#i-home"/></svg></span><span class="nav-label">Início</span></button>
+        <button type="button" data-view="history" class="nav-item"><span class="nav-icon"><svg class="icon"><use href="#i-history"/></svg></span><span class="nav-label">Histórico</span></button>
+        <button type="button" data-view="calc" class="nav-item nav-calculate"><span class="nav-icon"><svg class="icon"><use href="#i-calculator"/></svg></span><span class="nav-label">Calcular</span></button>
+        <button type="button" data-view="analytics" class="nav-item"><span class="nav-icon"><svg class="icon"><use href="#i-chart"/></svg></span><span class="nav-label">Análises</span></button>
+        <button type="button" data-view="profile" class="nav-item"><span class="nav-icon"><svg class="icon"><use href="#i-user"/></svg></span><span class="nav-label">Perfil</span></button>
+      </nav>
+      <div class="sidebar-bottom"><svg class="icon"><use href="#i-zap"/></svg><p>Pequenas leituras.<br><strong>Grandes escolhas.</strong></p><span>CELESTRICK · 3.2</span></div>
+    </aside>
+    <main id="appMain" class="app-main">
+      <div class="page-header"><div><p class="eyebrow" id="pageSubtitle">SUA ENERGIA EM PERSPECTIVA</p><h1 id="pageHeading" tabindex="-1">Visão geral</h1></div><span id="accessBadge" class="badge neutral"></span></div>
+      <div id="demoBanner" class="notice demo-notice" hidden><div><svg class="icon"><use href="#i-eye"/></svg><span><strong>Demonstração</strong> · dados fictícios</span></div><button type="button" class="link" data-auth="signup">Usar meus dados <span aria-hidden="true">↗</span></button></div>
+      <div id="offlineBanner" class="notice warning-box" role="status" hidden>Você está sem internet. Reconecte para verificar sua conta.</div>
+      <div id="accessNotice" class="notice warning-box" role="status" hidden></div>
+      <div id="viewRoot" class="view-root"></div>
+      <footer id="accountFooter" class="account-footer" hidden>
+        <div class="footer-user"><span class="footer-avatar"><svg class="icon"><use href="#i-user"/></svg></span><div><strong id="footerName"></strong><span id="footerEmail"></span></div></div>
+        <div class="footer-actions"><span id="footerPlan" class="text-small muted"></span><button id="logoutBtn" class="button ghost small" type="button"><svg class="icon"><use href="#i-logout"/></svg>Sair</button><button id="backToLanding" class="button ghost small" type="button" hidden>Encerrar demonstração</button></div>
+        <div class="footer-meta"><span>Celestrick 3.2 · Sua energia. Seu controle.</span><span>Aplicativo independente, sem vínculo institucional com a Celesc.</span></div>
+      </footer>
+    </main>
+  </div>
 
-  <footer>Celestrick 3.0 · · os dados ficam salvos só neste aparelho</footer>
-</div>
-<div class="toast" id="toast" role="status"></div>
-
-<script>
-window.startCelestrick = function(){
-const $ = id => document.getElementById(id);
-const brl = new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'});
-const n1 = new Intl.NumberFormat('pt-BR',{maximumFractionDigits:1});
-const n4 = new Intl.NumberFormat('pt-BR',{minimumFractionDigits:4,maximumFractionDigits:4});
-const FIELDS = ['ant','atu','kwhTot','vTot','cosip','band','outros'];
-const EXAMPLE = {ant:'12450',atu:'12630',kwhTot:'410',vTot:'389,50',cosip:'32,10',band:'18,40',outros:''};
-
-let db = null, sample = null;
-let historico = [];            // [{id, ...}]
-let cfg = {nomeMe:'Eu', nomeBro:'Irmão', bandMode:'meio'};
-let isExample = true;
-let bandMode = 'meio';
-
-function parseNum(s){
-  if(s==null) return NaN;
-  s = String(s).trim().replace(/\s|R\$/g,'');
-  if(!s) return NaN;
-  if(s.includes(',')) s = s.replace(/\./g,'').replace(',','.');
-  const v = Number(s); return isFinite(v) ? v : NaN;
-}
-function fmtIn(v, dec){ if(v==null||!isFinite(v)) return ''; return dec ? v.toFixed(2).replace('.',',') : String(Math.round(v*10)/10).replace('.',','); }
-function r2(v){ return Math.round(v*100)/100; }
-function curMonth(){ const d=new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'); }
-function monthName(id){
-  const [y,m] = id.split('-').map(Number); if(!y||!m) return id;
-  return new Date(y,m-1,1).toLocaleDateString('pt-BR',{month:'long',year:'numeric'});
-}
-function nextMonth(id){ const [y,m]=id.split('-').map(Number); const d=new Date(y,m,1); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'); }
-function toast(msg){ const t=$('toast'); t.textContent=msg; t.classList.add('show'); clearTimeout(toast._t); toast._t=setTimeout(()=>t.classList.remove('show'),2600); }
-function store(k,v){ if(window.demoAccess)return; localStorage.setItem(window.accountPrefix+k, JSON.stringify(v)); }
-function load(k){ try{ const v=window.demoAccess?null:localStorage.getItem(window.accountPrefix+k); return v?JSON.parse(v):null; }catch(e){ return null; } }
-
-/* ---------- form ---------- */
-function setForm(vals){ FIELDS.forEach(f=>{ $(f).value = vals[f] ?? ''; }); }
-function readForm(){ const o={}; FIELDS.forEach(f=>o[f]=parseNum($(f).value)); return o; }
-function setExample(on){ isExample = on; $('exNote').hidden = !on; }
-
-function lastRecordBefore(mes){
-  return historico.filter(h=>h.id < mes).sort((a,b)=>a.id<b.id?1:-1)[0] || null;
-}
-function suggestAnterior(){
-  const mes = $('mes').value || curMonth();
-  const last = lastRecordBefore(mes);
-  if(last && isFinite(last.leituraAtual)){
-    $('antHint').textContent = 'Puxado de ' + monthName(last.id) + ' (' + n1.format(last.leituraAtual) + ' kWh)';
-    return last.leituraAtual;
-  }
-  $('antHint').textContent = 'O que o relógio marcava no mês passado';
-  return null;
-}
-
-/* ---------- calculation ---------- */
-function calcular(v, mode){
-  const out = {ok:false, erros:[]};
-  const meuKwh = v.atu - v.ant;
-  out.meuKwh = meuKwh;
-  if(!isFinite(v.ant) || !isFinite(v.atu)) { out.erros.push('leituras'); }
-  else if(meuKwh < 0) { out.erros.push('A leitura atual precisa ser maior que a anterior.'); }
-  const cosip = isFinite(v.cosip)?v.cosip:0, band = isFinite(v.band)?v.band:0, outros = isFinite(v.outros)?v.outros:0;
-  if(!isFinite(v.kwhTot) || v.kwhTot<=0 || !isFinite(v.vTot) || v.vTot<=0){ out.erros.push('talao'); return out; }
-  if(out.erros.length) return out;
-  if(meuKwh > v.kwhTot){ out.erros.push('Seu consumo ('+n1.format(meuKwh)+' kWh) passou do total da conta ('+n1.format(v.kwhTot)+' kWh). Confira as leituras ou o consumo total.'); return out; }
-  const energia = v.vTot - cosip - band - outros;
-  if(energia < 0){ out.erros.push('COSIP + bandeira + outros dão mais que o total da conta. Confira os valores.'); return out; }
-  const tarifa = energia / v.kwhTot;
-  if(tarifa < 0.25 || tarifa > 3){
-    out.erros.push('O preço do kWh deu R$ '+n4.format(tarifa)+', o que não é normal (costuma ficar entre R$ 0,60 e R$ 1,30). Confira o "Consumo total da conta": tem que ser o consumo do mês em kWh (ex.: 340), não a leitura do medidor.');
-    return out;
-  }
-  const broKwh = v.kwhTot - meuKwh;
-  const fracMe = meuKwh / v.kwhTot;
-  const me = {kwh:meuKwh, energia:meuKwh*tarifa, cosip:cosip/2, band: mode==='prop' ? band*fracMe : band/2, outros:outros/2};
-  me.total = r2(me.energia + me.cosip + me.band + me.outros);
-  const bro = {kwh:broKwh, energia:broKwh*tarifa, cosip:cosip/2, band: mode==='prop' ? band*(1-fracMe) : band/2, outros:outros/2};
-  bro.total = r2(v.vTot - me.total);
-  Object.assign(out,{ok:true, tarifa, energia, me, bro, cosip, band, outros, total:v.vTot, kwhTot:v.kwhTot});
-  return out;
-}
-
-/* ---------- render ---------- */
-function renderOdo(val){
-  const box = $('odo'); box.textContent='';
-  let s = isFinite(val) ? Math.max(0,val).toFixed(1) : '-----.-';
-  let [ip, dp] = s.split('.');
-  ip = ip.padStart(5,'0');
-  for(const ch of ip){ const b=document.createElement('b'); b.textContent=ch; box.appendChild(b); }
-  const b=document.createElement('b'); b.className='dec'; b.textContent=dp||'0'; box.appendChild(b);
-}
-function line(lbl,val){ const d=document.createElement('div'); const s=document.createElement('span'); s.textContent=lbl; const b=document.createElement('b'); b.textContent=val; d.append(s,b); return d; }
-function personCard(nome, color, p, mode){
-  const el=document.createElement('div'); el.className='person';
-  const who=document.createElement('div'); who.className='who'; const i=document.createElement('i'); i.style.background=color; const nm=document.createElement('span'); nm.textContent=nome; who.append(i,nm);
-  const tot=document.createElement('div'); tot.className='total num'; tot.textContent=brl.format(p.total);
-  const ls=document.createElement('div'); ls.className='lines';
-  ls.append(line('Consumo', n1.format(p.kwh)+' kWh'), line('Energia', brl.format(p.energia)), line('COSIP (½)', brl.format(p.cosip)), line(mode==='prop'?'Bandeira (pelo consumo)':'Bandeira (½)', brl.format(p.band)));
-  if(p.outros>0) ls.append(line('Outros (½)', brl.format(p.outros)));
-  el.append(who,tot,ls); return el;
-}
-let lastCalc = null;
-function render(){
-  const v = readForm();
-  const res = calcular(v, bandMode);
-  lastCalc = res;
-  renderOdo(v.atu);
-  const big=$('meuKwhBig'); big.textContent='';
-  if(isFinite(res.meuKwh) && res.meuKwh>=0){ big.append(n1.format(res.meuKwh)); const sm=document.createElement('small'); sm.textContent='kWh'; big.append(sm); } else big.textContent='—';
-  const me = $('meterErr');
-  const meterMsg = res.erros.find(e=>e.startsWith('A leitura'));
-  me.hidden = !meterMsg; me.textContent = meterMsg||'';
-  $('bandHint').textContent = bandMode==='prop' ? 'Dividida pelo consumo de cada um' : 'Dividida meio a meio';
-
-  const box=$('result'); box.textContent='';
-  if(!res.ok){
-    const e=document.createElement('div'); e.className='empty';
-    const msg = res.erros.find(x=>x!=='leituras'&&x!=='talao'&&!x.startsWith('A leitura'));
-    if(msg){ const n=document.createElement('div'); n.className='notice err'; n.style.textAlign='left'; n.textContent=msg; e.append(n); }
-    else e.textContent = 'Preencha as duas leituras do relógio e o consumo e o valor total do talão. A divisão aparece aqui na hora.';
-    box.append(e); return;
-  }
-  const top=document.createElement('div'); top.className='result-top';
-  const head=document.createElement('div'); head.className='panel-head';
-  const h=document.createElement('h2'); h.style.fontSize='20px'; h.textContent='Divisão de ' + monthName($('mes').value||curMonth());
-  const tt=document.createElement('span'); tt.className='eyebrow num'; tt.textContent='Total '+brl.format(res.total);
-  head.append(h,tt);
-  const bar=document.createElement('div'); bar.className='splitbar'; bar.setAttribute('role','img');
-  const pm = res.me.total/res.total*100;
-  bar.setAttribute('aria-label', cfg.nomeMe+' paga '+pm.toFixed(0)+'% e '+cfg.nomeBro+' paga '+(100-pm).toFixed(0)+'%');
-  const a=document.createElement('i'); a.className='me'; a.style.width=pm+'%'; const b=document.createElement('i'); b.className='bro'; b.style.width=(100-pm)+'%'; bar.append(a,b);
-  const facts=document.createElement('div'); facts.className='facts';
-  const f1=document.createElement('span'); f1.append('Preço médio do kWh: '); const f1b=document.createElement('b'); f1b.textContent='R$ '+n4.format(res.tarifa); f1.append(f1b);
-  const f2=document.createElement('span'); f2.append('Só energia: '); const f2b=document.createElement('b'); f2b.textContent=brl.format(res.energia); f2.append(f2b);
-  facts.append(f1,f2);
-  top.append(head,bar,facts);
-  const people=document.createElement('div'); people.className='people';
-  people.append(personCard(cfg.nomeMe,'var(--me)',res.me,bandMode), personCard(cfg.nomeBro,'var(--bro)',res.bro,bandMode));
-  const acts=document.createElement('div'); acts.className='result-actions row';
-  const sv=document.createElement('button'); sv.className='btn primary'; sv.type='button'; sv.id='btnSalvar';
-  const exists = historico.some(x=>x.id===($('mes').value||curMonth()));
-  sv.textContent = exists ? 'Atualizar mês salvo' : 'Salvar no histórico';
-  sv.onclick = salvar;
-  const cp=document.createElement('button'); cp.className='btn'; cp.type='button'; cp.textContent='Compartilhar resumo'; cp.onclick=compartilharResumo;
-  acts.append(sv,cp);
-  box.append(top,people,acts);
-}
-
-function resumoTexto(){
-  const r=lastCalc; if(!r||!r.ok) return '';
-  const mes = monthName($('mes').value||curMonth());
-  const v=readForm();
-  return '⚡ Celestrick · Luz de '+mes+'\n'+
-    'Relógio: '+n1.format(v.ant)+' → '+n1.format(v.atu)+'\n'+
-    'Total da conta: '+brl.format(r.total)+' ('+n1.format(r.kwhTot)+' kWh)\n'+
-    'Preço médio: R$ '+n4.format(r.tarifa)+'/kWh\n\n'+
-    cfg.nomeMe+': '+n1.format(r.me.kwh)+' kWh → '+brl.format(r.me.total)+'\n'+
-    cfg.nomeBro+': '+n1.format(r.bro.kwh)+' kWh → '+brl.format(r.bro.total);
-}
-async function copiar(){
-  const t=resumoTexto();
-  try{ await navigator.clipboard.writeText(t); toast('Resumo copiado'); }
-  catch(e){
-    const ta=document.createElement('textarea'); ta.value=t; ta.style.position='fixed'; ta.style.opacity='0'; document.body.append(ta); ta.select();
-    let ok=false; try{ ok=document.execCommand('copy'); }catch(_){} ta.remove();
-    toast(ok?'Resumo copiado':'Não deu para copiar neste aparelho');
-  }
-}
-
-
-function applyTheme(theme){
- document.documentElement.dataset.theme=theme;
- $('themeToggle').textContent=theme==='dark'?'☀ Acender luz':'☾ Apagar luz';
- $('themeToggle').setAttribute('aria-pressed',String(theme==='dark'));
- document.querySelector('meta[name="theme-color"]').content=theme==='dark'?'#0D1726':'#EEF3F8';
-}
-applyTheme(load('celestrick.theme') || (matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'));
-$('themeToggle').onclick=()=>{const t=document.documentElement.dataset.theme==='dark'?'light':'dark';applyTheme(t);try{store('celestrick.theme',t)}catch(e){toast('Preferência não pôde ser salva')}};
-function downloadFile(file){const url=URL.createObjectURL(file);const a=document.createElement('a');a.href=url;a.download=file.name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);}
-async function shareFile(file){
- if(navigator.share && navigator.canShare && navigator.canShare({files:[file]})){
-  try{await navigator.share({files:[file]});return;}catch(e){if(e.name==='AbortError')return;}
- }
- downloadFile(file);toast('Arquivo baixado. Anexe-o no WhatsApp ou outro aplicativo.');
-}
-$('sendPdf').onclick=()=>$('pdfInput').click();
-$('pdfInput').onchange=async()=>{const f=$('pdfInput').files[0];$('pdfInput').value='';if(!f)return;if(!/\.pdf$/i.test(f.name)&&f.type!=='application/pdf'){toast('Selecione um arquivo PDF');return;}const file=new File([f],f.name,{type:'application/pdf'});await shareFile(file);};
-async function compartilharResumo(){
- const r=lastCalc;if(!r||!r.ok)return;const v=readForm(), id=$('mes').value||curMonth();
- const c=document.createElement('canvas');c.width=1080;c.height=1540;const g=c.getContext('2d');
- const rect=(x,y,w,h,color)=>{g.fillStyle=color;g.fillRect(x,y,w,h)};
- const text=(t,x,y,size=30,color='#13233A',weight=400,align='left',max=960)=>{g.fillStyle=color;g.font=`${weight} ${size}px Arial`;g.textAlign=align;g.fillText(t,x,y,max)};
- const row=(label,value,y)=>{text(label,64,y,27,'#5A6B80');text(value,1016,y,28,'#13233A',600,'right',480)};
- rect(0,0,1080,1540,'#EEF3F8');rect(0,0,1080,235,'#13233A');
- // Original Celestrick symbol, drawn locally so sharing works offline.
- g.fillStyle='#F0A202';g.beginPath();[[112,32],[55,111],[91,111],[81,169],[145,82],[106,82]].forEach(([x,y],i)=>i?g.lineTo(x,y):g.moveTo(x,y));g.closePath();g.fill();g.fillStyle='#2E7DD1';g.beginPath();g.arc(151,50,10,0,Math.PI*2);g.fill();
- text('Celestrick',185,100,56,'#FFFFFF',700);text('RESUMO DA CONTA DE LUZ',185,145,25,'#B9CBE0',600);text(monthName(id).toUpperCase(),64,207,32,'#FFB627',700);
- rect(32,255,1016,350,'#FFFFFF');text('Total da conta',64,302,29,'#5A6B80');text(brl.format(r.total),64,373,62,'#13233A',700);row('Consumo total',n1.format(r.kwhTot)+' kWh',425);row('Leitura anterior / atual',n1.format(v.ant)+' / '+n1.format(v.atu)+' kWh',470);row('Preço médio do kWh','R$ '+n4.format(r.tarifa),515);row('Valor só da energia',brl.format(r.energia),560);
- const person=(name,p,y,color)=>{rect(32,y,1016,380,'#FFFFFF');rect(32,y,9,380,color);text(name,64,y+48,35,'#13233A',700,'left',950);text(brl.format(p.total),64,y+108,53,'#13233A',700);row('Consumo',n1.format(p.kwh)+' kWh',y+157);row('Energia',brl.format(p.energia),y+201);row('COSIP (½)',brl.format(p.cosip),y+245);row(bandMode==='prop'?'Bandeira (consumo)':'Bandeira (½)',brl.format(p.band),y+289);row('Outros (½)',brl.format(p.outros),y+333);};
- person(cfg.nomeMe,r.me,625,'#2E7DD1');person(cfg.nomeBro,r.bro,1025,'#F0A202');text('Resumo de divisão • não comprova pagamento',540,1460,25,'#5A6B80',400,'center');text('Celestrick',540,1500,25,'#13233A',700,'center');
- try{const blob=await new Promise(resolve=>c.toBlob(resolve,'image/png'));if(!blob)throw Error();await shareFile(new File([blob],'Celestrick-'+id+'.png',{type:'image/png'}));}catch(e){toast('Não foi possível gerar a imagem. Tente novamente.');}
-}
-
-/* ---------- persistence ---------- */
-async function salvar(){
-  const r=lastCalc; if(!r||!r.ok) return;
-  const v=readForm(); const id=$('mes').value||curMonth();
-  const prev = historico.find(h=>h.id===id);
-  const rec = {mes:id, leituraAnterior:v.ant, leituraAtual:v.atu, kwhTotal:v.kwhTot, valorTotal:v.vTot,
-    cosip:r.cosip, bandeira:r.band, outros:r.outros, bandMode, tarifa:r2(r.tarifa*10000)/10000,
-    meuKwh:r.me.kwh, meuValor:r.me.total, irmaoKwh:r.bro.kwh, irmaoValor:r.bro.total, salvoEm:new Date().toISOString(),
-    pago: !!(prev && prev.pago), vencimento: vencimento || (prev && prev.vencimento) || ''};
-  const btn=$('btnSalvar'); if(btn){ btn.disabled=true; btn.textContent='Salvando…'; }
-  try{
-    if(db){ await db.doc('contas/'+id).set(rec); }
-    else { const i=historico.findIndex(h=>h.id===id); const row=Object.assign({id},rec); if(i>=0) historico[i]=row; else historico.push(row); store('celestrick.hist', historico); renderHist(); }
-    setExample(false);
-    toast('Salvo: '+monthName(id));
-  }catch(e){
-    toast(e && e.code==='quota_exceeded' ? 'Espaço cheio: apague meses antigos no histórico' : 'Não foi possível salvar. Tente de novo.');
-  }finally{ render(); }
-}
-async function togglePago(h){
-  const novo = !h.pago;
-  try{
-    if(db) await db.doc('contas/'+h.id).update({pago:novo});
-    else { h.pago=novo; store('celestrick.hist', historico); renderHist(); }
-    toast(novo ? monthName(h.id)+' marcado como pago' : monthName(h.id)+' voltou para em aberto');
-  }catch(e){ toast('Não foi possível atualizar'); }
-}
-async function apagar(id){
-  try{
-    if(db) await db.doc('contas/'+id).delete();
-    else { historico = historico.filter(h=>h.id!==id); store('celestrick.hist', historico); renderHist(); }
-    toast('Mês apagado');
-  }catch(e){ toast('Não foi possível apagar'); }
-}
-function abrir(h){
-  $('mes').value = h.id;
-  setForm({ant:fmtIn(h.leituraAnterior), atu:fmtIn(h.leituraAtual), kwhTot:fmtIn(h.kwhTotal), vTot:fmtIn(h.valorTotal,1), cosip:fmtIn(h.cosip,1), band:fmtIn(h.bandeira,1), outros:h.outros?fmtIn(h.outros,1):''});
-  setBandMode(h.bandMode||'meio');
-  setExample(false);
-  $('antHint').textContent='Leitura salva deste mês';
-  showView('calc'); render();
-}
-function novoMes(){
-  const last = historico.slice().sort((a,b)=>a.id<b.id?1:-1)[0];
-  $('mes').value = last ? (last.id >= curMonth() ? nextMonth(last.id) : curMonth()) : curMonth();
-  setForm({}); setExample(false);
-  const ant = suggestAnterior(); if(ant!=null) $('ant').value = fmtIn(ant);
-  setBandMode(cfg.bandMode||'meio');
-  render();
-}
-
-function renderHist(){
-  const list=$('histList'); list.textContent='';
-  const hs = historico.slice().sort((a,b)=>a.id<b.id?1:-1);
-  $('histCount').textContent = hs.length ? hs.length+(hs.length>1?' meses':' mês') : '';
-  const cb=$('chartBox'); cb.textContent='';
-  const abertos = hs.filter(h=>!h.pago);
-  if(abertos.length){
-    const n=document.createElement('div'); n.className='notice ex';
-    const tot = abertos.reduce((s,h)=>s+(h.irmaoValor||0),0);
-    n.textContent = abertos.length+(abertos.length>1?' meses em aberto':' mês em aberto')+'. '+cfg.nomeBro+' deve '+brl.format(tot)+' no total.';
-    cb.append(n);
-  }
-  if(!hs.length){
-    const e=document.createElement('div'); e.className='empty'; e.textContent='Nenhum mês salvo ainda. Faça a conta em "Calcular" e toque em "Salvar no histórico". Ela aparece aqui para vocês dois.';
-    list.append(e); return;
-  }
-  // chart: last 12 months
-  const ch = hs.slice(0,12).reverse(); const max=Math.max(...ch.map(h=>h.valorTotal||0))||1;
-  const c=document.createElement('div'); c.className='chart'; c.setAttribute('role','img'); c.setAttribute('aria-label','Valor da conta por mês, dividido entre os dois');
-  ch.forEach(h=>{
-    const col=document.createElement('div'); col.className='col';
-    const st=document.createElement('div'); st.className='stack'; st.style.height=Math.max(4,(h.valorTotal/max)*96)+'px';
-    st.title = monthName(h.id)+': '+brl.format(h.valorTotal);
-    const a=document.createElement('i'); a.style.background='var(--me)'; a.style.height=(h.meuValor/h.valorTotal*100)+'%';
-    const b=document.createElement('i'); b.style.background='var(--bro)'; b.style.height=(h.irmaoValor/h.valorTotal*100)+'%';
-    st.append(a,b);
-    const lb=document.createElement('small'); const [y,m]=h.id.split('-').map(Number); lb.textContent=new Date(y,m-1,1).toLocaleDateString('pt-BR',{month:'short'}).replace('.','');
-    col.append(st,lb); c.append(col);
-  });
-  cb.append(c);
-  hs.forEach(h=>{
-    const it=document.createElement('div'); it.className='hitem';
-    const left=document.createElement('div');
-    const t=document.createElement('h3'); t.textContent=monthName(h.id)+' ';
-    const bd=document.createElement('span'); bd.textContent=h.pago?'PAGO':'EM ABERTO';
-    bd.style.cssText='font-family:var(--f-body);font-size:11px;font-weight:700;letter-spacing:.06em;padding:3px 8px;border-radius:6px;vertical-align:middle;'+(h.pago?'background:var(--sky-soft);color:var(--good)':'background:var(--bad-soft);color:var(--bad)');
-    t.append(bd);
-    const meta=document.createElement('div'); meta.className='meta num'; meta.textContent='Total '+brl.format(h.valorTotal)+' · '+n1.format(h.kwhTotal)+' kWh · relógio '+n1.format(h.leituraAnterior)+' → '+n1.format(h.leituraAtual)+(h.vencimento&&!h.pago?' · vence '+fmtData(h.vencimento):'');
-    left.append(t,meta);
-    const acts=document.createElement('div'); acts.className='acts';
-    const pg=document.createElement('button'); pg.className='btn '+(h.pago?'ghost':'primary'); pg.type='button'; pg.textContent=h.pago?'Reabrir':'Marcar pago'; pg.onclick=()=>togglePago(h);
-    const ab=document.createElement('button'); ab.className='btn'; ab.type='button'; ab.textContent='Abrir'; ab.onclick=()=>abrir(h);
-    const del=document.createElement('button'); del.className='btn ghost'; del.type='button'; del.textContent='Apagar';
-    del.onclick=()=>{
-      if(del.dataset.confirm){ apagar(h.id); return; }
-      del.dataset.confirm='1'; del.textContent='Confirmar'; del.className='btn danger';
-      setTimeout(()=>{ if(del.isConnected){ delete del.dataset.confirm; del.textContent='Apagar'; del.className='btn ghost'; } },3500);
-    };
-    acts.append(pg,ab,del);
-    const vals=document.createElement('div'); vals.className='vals num';
-    const mk=(nome,color,kwh,val)=>{ const s=document.createElement('span'); const i=document.createElement('i'); i.style.background=color; s.append(i, nome+': '+brl.format(val)+' ('+n1.format(kwh)+' kWh)'); return s; };
-    vals.append(mk(cfg.nomeMe,'var(--me)',h.meuKwh,h.meuValor), mk(cfg.nomeBro,'var(--bro)',h.irmaoKwh,h.irmaoValor));
-    it.append(left,acts,vals); list.append(it);
-  });
-  const nb=document.createElement('button'); nb.className='btn primary'; nb.type='button'; nb.textContent='Começar o próximo mês'; nb.onclick=()=>{ novoMes(); showView('calc'); };
-  list.append(nb);
-}
-
-let vencimento = '';
-function dashboard(){const hs=historico.slice().sort((a,b)=>b.id.localeCompare(a.id));const h=hs[0], prev=hs[1];$('dashMonth').textContent=h?monthName(h.id):'Nenhuma conta salva';$('dashValue').textContent=h?brl.format(h.meuValor):'—';$('dashKwh').textContent=h?n1.format(h.meuKwh)+' kWh':'—';$('dashOpen').textContent=brl.format(hs.filter(x=>!x.pago).reduce((a,x)=>a+(x.irmaoValor||0),0));$('dashChange').textContent=h&&prev&&prev.meuKwh>0?n1.format((h.meuKwh/prev.meuKwh-1)*100)+'%':'—';}
-$('startCalc').onclick=()=>showView('calc');$('goHistory').onclick=()=>showView('hist');
-const number=id=>$(id).value.trim()===''?NaN:Number($(id).value);
-function prediction(){const [d,c,k,t,f]=['pd','pc','pk','pt','pf'].map(number);$('prediction').textContent=[d,c,k,t,f].every(Number.isFinite)&&d>0&&c>=d&&k>=0&&t>=0&&f>=0?n1.format(k/d*c)+' kWh · '+brl.format(k/d*c*t+f):'Confira os valores e os dias do ciclo.';}
-let appliances=load('celestrick.appliances')||[];
-function appliance(){const [w,h,d,t]=['aw','ah','ad','at'].map(number);if(![w,h,d,t].every(Number.isFinite)||w<0||h<0||h>24||d<0||d>31||t<0){$('appliance').textContent='Confira os valores.';return null;}const kwh=w*h*d/1000;const item={name:$('an').value.trim()||'Aparelho',kwh,cost:kwh*t};$('appliance').textContent=n1.format(kwh)+' kWh · '+brl.format(item.cost);return item;}
-function listAppliances(){const box=$('applianceList');box.textContent='';appliances.forEach((a,i)=>{const row=line(a.name,n1.format(a.kwh)+' kWh · '+brl.format(a.cost));const b=document.createElement('button');b.className='btn';b.textContent='Remover';b.onclick=()=>{appliances.splice(i,1);store('celestrick.appliances',appliances);listAppliances();};row.append(b);box.append(row);});$('applianceTotal').textContent='Total estimado: '+brl.format(appliances.reduce((a,x)=>a+x.cost,0));}
-['pd','pc','pk','pt','pf'].forEach(id=>$(id).oninput=prediction);['aw','ah','ad','at'].forEach(id=>$(id).oninput=appliance);$('addAppliance').onclick=()=>{const a=appliance();if(a){appliances.push(a);store('celestrick.appliances',appliances);listAppliances();}};prediction();appliance();listAppliances();
-function fmtData(iso){ const [y,m,d]=iso.split('-'); return d+'/'+m+'/'+y; }
-
-/* ---------- UI wiring ---------- */
-function showView(v){ if(v==='home') dashboard();
-  ['home','calc','hist','cfg','tools'].forEach(x=>{ const s=$('view-'+x); s.hidden = x!==v; s.style.display=x===v?'flex':'none'; $('tab-'+x).setAttribute('aria-selected', x===v); });
-}
-document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>showView(b.dataset.view));
-function setBandMode(m){ bandMode=m; document.querySelectorAll('[data-band]').forEach(b=>b.setAttribute('aria-pressed', b.dataset.band===m)); }
-document.querySelectorAll('[data-band]').forEach(b=>b.onclick=()=>{ setBandMode(b.dataset.band); render(); });
-FIELDS.forEach(f=>$(f).addEventListener('input',()=>{ if(isExample){ setExample(false); } render(); }));
-$('mes').addEventListener('change',()=>{ const ex=historico.find(h=>h.id===$('mes').value); if(ex){ abrir(ex); return; } const a=suggestAnterior(); if(a!=null && !isExample) $('ant').value=fmtIn(a); render(); });
-$('clearEx').onclick=()=>{ novoMes(); };
-$('saveCfg').onclick=async()=>{
-  cfg.nomeMe = $('nomeMe').value.trim() || 'Eu'; cfg.nomeBro = $('nomeBro').value.trim() || 'Irmão'; cfg.bandMode = bandMode;
-  try{ if(db) await db.doc('config/geral').set(cfg); else store('celestrick.cfg', cfg); toast('Nomes salvos'); }
-  catch(e){ toast('Não foi possível salvar'); }
-  render(); renderHist();
-};
-
-/* ---------- boot ---------- */
-$('mes').value = curMonth();
-setForm(EXAMPLE); setExample(true);
-render(); renderHist();
-
-function setSync(on, txt){ $('syncDot').classList.toggle('on', on); $('syncTxt').textContent = txt; }
-
-function applyHist(list){
-  historico = list;
-  if(isExample && historico.length){ novoMes(); }
-  else { const a=suggestAnterior(); if(a!=null && !$('ant').value) $('ant').value=fmtIn(a); render(); }
-  renderHist();
-}
-
-fallbackLocal();
-
-function fallbackLocal(){
-  setSync(false,'Salvo só neste aparelho');
-  const c=load('celestrick.cfg'); if(c){ cfg=Object.assign(cfg,c); $('nomeMe').value=cfg.nomeMe; $('nomeBro').value=cfg.nomeBro; }
-  applyHist(load('celestrick.hist')||[]);
-}
-$('nomeMe').value=cfg.nomeMe; $('nomeBro').value=cfg.nomeBro;
-showView('home');
-};
-</script>
-<script>
-(()=>{const $=id=>document.getElementById(id), status=$('accountStatus'), app=$('mainApp'); let client, mode='login', widget=null, started=false, recovery=location.hash.includes('type=recovery')||location.hash.includes('type=invite'), busy=false, timer=null;
-const redirect='https://patrickreis17.github.io/celestrick/';
-function msg(t){status.textContent=t} function lock(){app.hidden=true;}
-function captcha(){if(widget!==null)return; if(window.hcaptcha){widget=hcaptcha.render('captchaBox',{sitekey:'923e17ca-88b0-493e-96ee-7f764eaaca16'});}else setTimeout(captcha,400);}
-function form(m){mode=m;$('authForm').hidden=false;$('authName').hidden=m!=='signup';$('authEmail').hidden=m==='recovery';$('authPass').hidden=m==='forgot';$('authPass').autocomplete=m==='login'?'current-password':'new-password';$('authSubmit').textContent={login:'Entrar',signup:'Criar conta',forgot:'Enviar link',recovery:'Salvar nova senha'}[m];$('forgotMode').hidden=m==='recovery';$('captchaBox').hidden=m==='recovery';if(m!=='recovery')captcha();}
-function start(demo,uid){if(started){location.reload();return;}started=true;window.demoAccess=demo;window.accountPrefix=demo?'demo:':'user:'+uid+':';window.startCelestrick();app.hidden=false;$('authControls').hidden=true;$('backAuth').hidden=!demo;$('logout').hidden=demo;$('importOld').hidden=demo||!localStorage.getItem('celestrick.hist');if(demo){const restrict=()=>{app.querySelectorAll('input,select,textarea,button').forEach(e=>{if(!e.closest('nav')&&!['themeToggle','startCalc','goHistory'].includes(e.id))e.disabled=true;});};restrict();new MutationObserver(restrict).observe(app,{childList:true,subtree:true});msg('Demonstração: dados fictícios, somente visualização.');}}
-async function check(){if(recovery)return;const {data:{session}}=await client.auth.getSession();if(!session){lock();return;}const {data,error}=await client.rpc('verificar_acesso');if(error){lock();msg('Não foi possível verificar o acesso. Recarregue e tente novamente.');return;}$('logout').hidden=false;if(!['pro','teste'].includes(data)){lock();$('authControls').hidden=true;msg(data==='email_pendente'?'Confirme seu e-mail.':'Seu teste terminou. PRO anual: R$ 29,90 (pagamento ainda em preparação). Seus registros locais permanecem salvos.');return;}if(!started)start(false,session.user.id);else if(window.demoAccess){location.reload();return;}app.hidden=false;const {data:p}=await client.from('profiles').select('teste_fim,cortesia,pro_ate').eq('id',session.user.id).single();if(data==='pro')msg(p?.cortesia?'PRO vitalício · sem cobrança':'Celestrick PRO ativo');else{const mins=Math.max(0,Math.ceil((Date.parse(p?.teste_fim)-Date.now())/60000));msg('Teste gratuito · '+Math.floor(mins/60)+'h '+mins%60+'min restantes');} }
-$('demoMode').onclick=()=>start(true,'');$('backAuth').onclick=()=>location.reload();$('loginMode').onclick=()=>form('login');$('signupMode').onclick=()=>form('signup');$('forgotMode').onclick=()=>form('forgot');$('logout').onclick=async()=>{lock();await client.auth.signOut();location.reload();};$('importOld').onclick=()=>{if(!confirm('Importar os registros antigos deste aparelho para esta conta? Os originais serão mantidos.'))return;for(const k of ['celestrick.hist','celestrick.cfg','celestrick.appliances']){const v=localStorage.getItem(k);if(v&&!localStorage.getItem(window.accountPrefix+k))localStorage.setItem(window.accountPrefix+k,v);}location.reload();};
-if(!window.supabase){msg('Conexão indisponível. Verifique a internet.');return;}client=supabase.createClient('https://iancmvtbrokkvveedhcp.supabase.co','sb_publishable_H5oxKT9KKHsmBkYCEi67nw_8iCy3JXS');
-$('authForm').onsubmit=async e=>{e.preventDefault();if(busy)return;busy=true;$('authSubmit').disabled=true;try{const email=$('authEmail').value.trim(),password=$('authPass').value,token=widget===null?'':hcaptcha.getResponse(widget);if(mode!=='recovery'&&!token)throw Error('Complete a verificação de segurança.');if(mode!=='forgot'&&password.length<8)throw Error('Use uma senha com pelo menos 8 caracteres.');let r;if(mode==='signup')r=await client.auth.signUp({email,password,options:{data:{nome:$('authName').value},emailRedirectTo:redirect,captchaToken:token}});if(mode==='login')r=await client.auth.signInWithPassword({email,password,options:{captchaToken:token}});if(mode==='forgot')r=await client.auth.resetPasswordForEmail(email,{redirectTo:redirect,captchaToken:token});if(mode==='recovery')r=await client.auth.updateUser({password});if(r.error)throw r.error;if(mode==='signup')msg('Confira sua caixa de entrada e confirme seu e-mail.');else if(mode==='forgot')msg('Se a conta existir, você receberá um link.');else if(mode==='recovery'){recovery=false;history.replaceState(null,'',location.pathname);$('authForm').hidden=true;await check();}else await check();}catch(err){msg(err.message||'Não foi possível concluir.');}finally{busy=false;$('authSubmit').disabled=false;if(widget!==null)hcaptcha.reset(widget);}};
-client.auth.onAuthStateChange((event)=>{if(event==='PASSWORD_RECOVERY'){recovery=true;lock();form('recovery');}else if(event==='SIGNED_OUT'){lock();}else if(event==='SIGNED_IN'&&!recovery)setTimeout(check,0);});if(recovery)form('recovery');else check();timer=setInterval(()=>{if(!window.demoAccess&&!recovery)check().catch(()=>lock());},30000);
-})();</script>
-<script>if("serviceWorker" in navigator){addEventListener("load",()=>navigator.serviceWorker.register("sw.js").catch(()=>{}));}</script>
-</body></html>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <dialog id="confirmDialog" class="confirm-dialog" aria-labelledby="dialogTitle" aria-describedby="dialogText"><div id="dialogIcon" class="dialog-icon"><svg class="icon"><use href="#i-info"/></svg></div><h2 id="dialogTitle">Confirmar ação</h2><p id="dialogText"></p><div class="dialog-actions"><button id="dialogCancel" type="button" class="button secondary">Cancelar</button><button id="dialogConfirm" type="button" class="button primary">Confirmar</button></div></dialog>
+  <div id="updateNotice" class="update-notice" role="status" hidden><span><strong>Uma nova versão está pronta.</strong><small>Atualize para receber as melhorias.</small></span><button id="applyUpdate" class="button primary small" type="button">Atualizar</button><button id="dismissUpdate" class="icon-button" type="button" aria-label="Fechar aviso de atualização"><svg class="icon"><use href="#i-close"/></svg></button></div>
+  <noscript><div class="notice">Ative o JavaScript no navegador para usar o Celestrick.</div></noscript>
+</body>
+</html>

@@ -1,5 +1,30 @@
-const C="celestrick-v31";
-const ASSETS=["./","index.html","manifest.webmanifest","icon-180.webp","icon-192.webp","icon-512.webp"];
-self.addEventListener("install",e=>e.waitUntil(caches.open(C).then(c=>c.addAll(ASSETS)).then(()=>self.skipWaiting())));
-self.addEventListener("activate",e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith("celestrick-")&&k!==C).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));
-self.addEventListener("fetch",e=>{if(e.request.method!=="GET"||new URL(e.request.url).origin!==self.location.origin)return;e.respondWith(fetch(e.request).then(async r=>{if(r.ok){const c=await caches.open(C);await c.put(e.request,r.clone()).catch(()=>{});}return r;}).catch(async()=>{const r=await caches.match(e.request);return r||(e.request.mode==="navigate"?await caches.match("index.html"):null)||Response.error();}));});
+/* Somente arquivos estáticos. Sessões, dados de usuários e pagamentos não são armazenados neste cache. */
+const CACHE = 'celestrick-v320';
+const FILES = ['./', 'index.html', 'styles.css', 'config.js', 'core.js', 'auth.js', 'app.js', 'tips.js', 'exports.js', 'vendor/supabase.js', 'manifest.webmanifest', 'icon-180.webp', 'icon-192.webp', 'icon-512.webp'];
+const ALLOWED = new Set(FILES.map(file => new URL(file, self.registration.scope).pathname));
+self.addEventListener('install', event => {
+  event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(FILES)));
+});
+self.addEventListener('message', event => {
+  if (event.data?.type === 'SKIP_WAITING') self.skipWaiting();
+});
+self.addEventListener('activate', event => {
+  event.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(key => key.startsWith('celestrick-') && key !== CACHE).map(key => caches.delete(key)))).then(() => self.clients.claim()));
+});
+self.addEventListener('fetch', event => {
+  const request = event.request, url = new URL(request.url);
+  if (request.method !== 'GET' || url.origin !== self.location.origin || !ALLOWED.has(url.pathname)) return;
+  const canonical = new URL(url.pathname, self.location.origin).href;
+  event.respondWith((async () => {
+    try {
+      const response = await fetch(request);
+      if (response.ok && !url.search && !request.headers.has('Authorization')) {
+        const cache = await caches.open(CACHE);
+        await cache.put(canonical, response.clone());
+      }
+      return response;
+    } catch {
+      return await caches.match(canonical) || (request.mode === 'navigate' ? await caches.match(new URL('index.html', self.registration.scope).href) : null) || Response.error();
+    }
+  })());
+});
