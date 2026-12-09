@@ -1,7 +1,8 @@
-/* Celestrick 3.2 — interface, navegação e ferramentas. */
+/* Celestrick 3.3 — interface, navegação e ferramentas. */
 (() => {
   'use strict';
   const C = window.CelestrickCore;
+  const A = window.CelestrickAvatars;
   const $ = id => document.getElementById(id);
   const fmt = value => C.money.format(Number(value) || 0);
   const num = value => C.decimal.format(Number(value) || 0);
@@ -11,12 +12,19 @@
   const linkView = (label, view, symbol, cls = 'secondary') => `<button type="button" class="button ${cls}" data-go="${view}">${symbol ? icon(symbol) : ''}${label}</button>`;
   const safeDate = iso => /^\d{4}-\d{2}-\d{2}$/.test(iso || '') ? iso.split('-').reverse().join('/') : 'Sem vencimento';
   const empty = (title, text, action = '') => `<div class="empty-state"><span class="empty-icon">${icon('zap')}</span><h3>${title}</h3><p>${text}</p>${action}</div>`;
-  const accessLabel = snap => snap?.access === 'pro' ? (snap.profile?.cortesia ? 'PRO vitalício · sem cobrança' : 'Celestrick PRO ativo') : snap?.access === 'teste' ? 'Teste gratuito · 72 horas' : snap?.access === 'expirado' ? 'Teste encerrado' : 'Acesso em verificação';
+  const accessLabel = snap => snap?.access === 'pro' ? (snap.profile?.cortesia ? 'PRO vitalício · sem cobrança' : 'Celestrick PRO ativo') : snap?.access === 'teste' ? 'Teste grátis · 3 dias' : snap?.access === 'expirado' ? 'Teste encerrado' : 'Acesso em verificação';
   const namesOf = record => ({ nomeMe: record?.nomeMe || '', nomeBro: record?.nomeBro || '' });
   const state = { demo: false, snap: null, uid: null, prefix: '', view: 'home', cfg: { nomeMe: '', nomeBro: '', bandMode: 'meio', goal: '' }, history: [], appliances: [], draft: {}, result: null, loaded: false, dataError: '', filter: 'all', query: '', analyticsTab: 'overview', chartMonths: 6, chartMetric: 'kwh', selectedMonth: '', pendingCheckout: null, payments: [], paymentsError: '', paymentBusy: false, checkingPayments: false, demoTip: '', dirty: false };
   let toastTimer, draftTimer, lastFocused, installPrompt = null, registration = null, updateWaiting = null, applyingUpdate = false;
   let confirmResolver = null, paymentEpoch = 0, checkoutEpoch = 0;
-  const active = () => !state.demo && ['pro', 'teste'].includes(state.snap?.access) && state.snap?.phase === 'authenticated';
+  let avatarEpoch = 0, avatarDraft = null, avatarSaving = false, avatarError = '';
+  let demoOfferTimer = null, demoOfferOpened = false, demoOfferFocus = null;
+  const demoViews = new Set();
+  let trialRecheckKey = '', trialRecheckPending = false, trialLastExpired = false;
+  const currentAvatar = () => state.demo ? 'volt' : A.normalize(state.snap?.user?.user_metadata?.celestrick_avatar);
+  const accountName = () => state.demo ? 'Ana' : C.cleanName(state.snap?.profile?.nome || state.snap?.user?.user_metadata?.nome);
+  const trialDeadlineReached = () => state.snap?.access === 'teste' && Number.isFinite(Date.parse(state.snap?.profile?.teste_fim)) && Date.parse(state.snap.profile.teste_fim) <= Date.now();
+  const active = () => !state.demo && ['pro', 'teste'].includes(state.snap?.access) && state.snap?.phase === 'authenticated' && !trialDeadlineReached();
   const writable = () => active() && !state.dataError;
   function toast(message) { const node = $('toast'); node.textContent = message; node.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => node.classList.remove('show'), 5000); }
   function confirmAction({ title, text, confirm = 'Confirmar', danger = false, iconName = 'info' }) {
@@ -28,6 +36,67 @@
     return new Promise(resolve => { confirmResolver = resolve; dialog.showModal(); $('dialogCancel').focus(); });
   }
   function closeConfirm(value) { if (!confirmResolver) return; const done = confirmResolver; confirmResolver = null; $('confirmDialog').close(); done(value); if (lastFocused?.isConnected) lastFocused.focus(); }
+  function syncAccountControls() {
+    const signedIn = Boolean(state.snap?.user && !state.demo);
+    if ($('headerLogin')) $('headerLogin').hidden = signedIn;
+    if ($('sidebarLogout')) $('sidebarLogout').hidden = !signedIn;
+  }
+  function closeDemoOffer(restoreFocus = true) {
+    clearTimeout(demoOfferTimer); demoOfferTimer = null;
+    const dialog = $('demoOfferDialog');
+    if (dialog?.open) dialog.close();
+    if (restoreFocus && demoOfferFocus?.isConnected) demoOfferFocus.focus();
+  }
+  function queueDemoOffer() {
+    if (!state.demo || demoOfferOpened || demoOfferTimer) return;
+    try { if (sessionStorage.getItem('celestrick.demoOffer.seen') === '1') return; } catch {}
+    demoOfferTimer = setTimeout(() => {
+      demoOfferTimer = null;
+      const dialog = $('demoOfferDialog');
+      if (!state.demo || $('workspace').hidden || document.hidden || confirmResolver || !dialog || dialog.open) return;
+      demoOfferOpened = true;
+      try { sessionStorage.setItem('celestrick.demoOffer.seen', '1'); } catch {}
+      demoOfferFocus = document.activeElement;
+      $('demoOfferMascot').innerHTML = A.render('volt', '', 'offer-avatar');
+      dialog.showModal(); $('demoOfferClose').focus();
+    }, 1200);
+  }
+  async function logout() {
+    if (!state.uid || state.demo) return;
+    const uid = state.uid;
+    const ok = await confirmAction({ title: 'Deseja sair da sua conta?', text: 'Seus cálculos salvos neste aparelho serão preservados. Você poderá entrar novamente com a mesma conta.', confirm: 'Sim, sair', iconName: 'logout' });
+    if (!ok || state.uid !== uid) return;
+    const buttons = document.querySelectorAll('#logoutBtn, #sidebarLogout, #profileLogout');
+    buttons.forEach(button => button.disabled = true);
+    try {
+      clearTimeout(draftTimer);
+      if (state.dirty && writable()) save('celestrick.draft', state.draft);
+      ++paymentEpoch; ++checkoutEpoch; ++avatarEpoch;
+      await window.CelestrickAuth.signOut();
+      toast('Você saiu da conta. Seus registros continuam neste aparelho.');
+    } finally { buttons.forEach(button => { if (button.isConnected) button.disabled = false; }); }
+  }
+  function avatarPicker() {
+    const selected = avatarDraft ?? currentAvatar();
+    const disabled = state.demo || state.snap?.phase !== 'authenticated' || avatarSaving;
+    return `<section class="card avatar-card"><div class="card-head"><div><span class="eyebrow">Seu jeito de aparecer</span><h2 class="card-title">Escolha seu avatar</h2></div>${icon('sparkles')}</div><p class="muted text-small">Sua inicial ou um personagem do Celestrick. A escolha acompanha sua conta nos outros aparelhos.</p><div id="avatarPicker" class="avatar-picker" role="group" aria-label="Escolher avatar">${A.choices.map(item => `<button type="button" class="avatar-option" data-avatar="${item.id}" aria-pressed="${selected === item.id}" aria-label="${esc(item.name)}" ${disabled ? 'disabled' : ''}>${A.render(item.id, accountName())}<span class="avatar-name">${esc(item.name)}</span><span class="avatar-check" aria-hidden="true">${selected === item.id ? icon('check-circle') : ''}</span></button>`).join('')}</div><button type="button" id="saveAvatar" data-action="save-avatar" class="button primary" ${disabled || selected === currentAvatar() ? 'disabled' : ''}>${icon('check')}${avatarSaving ? 'Salvando avatar…' : 'Salvar avatar'}</button><p id="avatarFeedback" class="${avatarError ? 'error-text' : 'hint'}" role="status">${esc(avatarError || (state.demo ? 'Crie sua conta para personalizar o perfil.' : 'Escolha uma opção e toque em Salvar avatar.'))}</p></section>`;
+  }
+  async function saveAvatar() {
+    if (avatarSaving || state.demo || !state.uid || state.snap?.phase !== 'authenticated') return;
+    const value = A.normalize(avatarDraft ?? currentAvatar());
+    if (value === currentAvatar()) return;
+    const uid = state.uid, epoch = ++avatarEpoch;
+    avatarSaving = true; avatarError = ''; render();
+    try {
+      const user = await window.CelestrickAuth.updateAvatar(value);
+      if (!user || uid !== state.uid || epoch !== avatarEpoch) return;
+      avatarDraft = null; toast('Avatar salvo na sua conta.');
+    } catch (error) {
+      if (uid === state.uid && epoch === avatarEpoch) avatarError = error.message || 'Não foi possível salvar. Tente novamente.';
+    } finally {
+      if (uid === state.uid && epoch === avatarEpoch) { avatarSaving = false; if (state.view === 'profile') render(); }
+    }
+  }
   function save(key, value) { if (state.demo) throw Error('A demonstração usa apenas dados fictícios. Crie sua conta para salvar.'); C.writeJson(localStorage, state.prefix + key, value); }
   function replaceData(entries) {
     const previous = entries.map(([key]) => [state.prefix + key, localStorage.getItem(state.prefix + key)]);
@@ -47,6 +116,7 @@
     return { mes: month, ant: last ? C.localNumber(last.leituraAtual) : '', atu: '', kwhTot: '', vTot: '', cosip: '', band: '', outros: '', bandMode: state.cfg.bandMode || 'meio', vencimento: '' };
   }
   function loadData(uid) {
+    ++avatarEpoch; avatarDraft = null; avatarSaving = false; avatarError = ''; trialRecheckKey = ''; trialLastExpired = false;
     state.prefix = 'user:' + uid + ':'; state.uid = uid; state.dataError = ''; state.result = null; state.pendingCheckout = null; state.payments = []; state.paymentsError = ''; state.paymentBusy = false; state.checkingPayments = false;
     state.cfg={nomeMe:'',nomeBro:'',bandMode:'meio',goal:''};state.draft={};state.dirty=false;state.history=[];state.appliances=[];
     try {
@@ -66,6 +136,7 @@
     try { const theme = localStorage.getItem(state.prefix + 'celestrick.theme'); if (theme) applyTheme(JSON.parse(theme), false); } catch {}
   }
   function makeDemo() {
+    closeDemoOffer(false); demoViews.clear(); demoViews.add('home');
     state.demo = true; state.uid = null; state.prefix = ''; state.dataError = ''; state.loaded = true; state.view = 'home';
     state.cfg = { nomeMe: 'Ana', nomeBro: 'Lucas', bandMode: 'meio', goal: 200 };
     let reading = 11400;
@@ -76,30 +147,35 @@
     state.draft = C.draftFromRecord(state.history[0]); state.result = C.calculate(state.draft, state.cfg);
     state.appliances = [{ id:'demo-1', name:'Chuveiro', kwh:82.5,cost:78.38 },{id:'demo-2',name:'Ventilador',kwh:16.8,cost:15.96},{id:'demo-3',name:'Lâmpada LED',kwh:1.35,cost:1.28}];
     $('landing').hidden = true; $('authPanel').hidden = true; $('workspace').hidden = false;
-    updateAccount(); render(); window.scrollTo({ top: 0, behavior: 'smooth' });
+    updateAccount(); render(); syncAccountControls(); window.scrollTo({ top: 0, behavior: 'smooth' });
   }
   function updateAccount() {
     const snap = state.snap || {}, user = snap.user;
+    syncAccountControls();
     $('demoBanner').hidden = !state.demo;
     $('accountFooter').hidden = false;
     $('footerName').textContent = state.demo ? 'Modo demonstração' : C.cleanName(snap.profile?.nome || user?.user_metadata?.nome) || 'Minha conta';
     $('footerEmail').textContent = state.demo ? 'Dados fictícios. Nada é salvo neste modo.' : user?.email || '';
     $('footerPlan').textContent = state.demo ? 'Conheça antes de criar sua conta' : accessLabel(snap);
     $('logoutBtn').hidden = state.demo; $('backToLanding').hidden = !state.demo;
-    $('accessBadge').textContent = state.demo ? 'DEMONSTRAÇÃO' : snap.access === 'pro' ? 'PRO' : snap.access === 'teste' ? '72H GRÁTIS' : 'CONSULTA';
+    $('accessBadge').textContent = state.demo ? 'DEMONSTRAÇÃO' : snap.access === 'pro' ? 'PRO' : snap.access === 'teste' ? 'TESTE GRÁTIS' : 'CONSULTA';
     $('accessBadge').className = 'badge ' + (snap.access === 'pro' ? 'success' : 'warning');
+    const footerAvatar = document.querySelector('.footer-avatar');
+    if (footerAvatar) footerAvatar.innerHTML = A.render(currentAvatar(), accountName(), 'avatar-small');
     const notice = $('accessNotice');
     notice.hidden = state.demo || (active() && !state.dataError);
     if (!notice.hidden) notice.innerHTML = `<div>${icon('info')}<strong>${state.dataError ? 'Seus dados precisam de atenção' : snap.access === 'expirado' ? 'Seu período de teste terminou' : 'Não foi possível confirmar seu acesso'}</strong><p>${esc(state.dataError || 'Seu histórico continua disponível para consulta e exportação. Novos cálculos e alterações precisam de acesso ativo.')}</p></div>${btn('Ver meu perfil', 'profile', 'user', 'secondary small')}${btn('Tentar novamente', 'refresh-access', 'refresh', 'ghost small')}`;
     updateConnectivity();
   }
   function onAuthState(snapshot) {
-    if (state.uid && state.uid !== snapshot.user?.id) { closeConfirm(false); clearTimeout(draftTimer); ++paymentEpoch; ++checkoutEpoch; }
+    if (state.uid && state.uid !== snapshot.user?.id) { closeConfirm(false); closeDemoOffer(false); clearTimeout(draftTimer); ++paymentEpoch; ++checkoutEpoch; ++avatarEpoch; }
     state.snap = snapshot;
+    syncAccountControls();
     if (snapshot.phase === 'loading' && !state.demo) { $('workspace').hidden = true; return; }
     if (snapshot.phase === 'error' && !snapshot.user && !state.demo) { $('workspace').hidden = true; if ($('authPanel').hidden) $('landing').hidden = false; toast(snapshot.error || 'Confira sua conexão e entre novamente.'); return; }
     if (snapshot.phase === 'recovery') { state.demo = false; $('workspace').hidden = true; $('landing').hidden = true; $('authPanel').hidden = false; return; }
     if (snapshot.phase === 'authenticated' || (snapshot.phase === 'error' && snapshot.user)) {
+      closeDemoOffer(false);
       const accountChanged = state.uid !== snapshot.user.id || !state.loaded;
       state.demo = false; if (accountChanged) loadData(snapshot.user.id);
       $('landing').hidden = true; $('authPanel').hidden = true; $('workspace').hidden = false;
@@ -113,6 +189,7 @@
     if (snapshot.phase === 'anonymous' && !state.demo) {
       if (state.uid) { state.uid = null; state.loaded = false; state.history = []; state.appliances = []; state.result = null; }
       $('workspace').hidden = true;
+      if ($('trialBanner')) $('trialBanner').hidden = true;
       if ($('authPanel').hidden) $('landing').hidden = false;
     }
   }
@@ -121,6 +198,7 @@
     state.view = view; render();
     if (options.scroll !== false) window.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
     $('pageHeading').focus({ preventScroll: true });
+    if (state.demo) { demoViews.add(view); if (demoViews.size >= 3) queueDemoOffer(); }
   }
   function nameForm() {
     return `<section class="card name-card"><div class="card-head"><div><span class="eyebrow">A divisão começa por aqui</span><h2 class="card-title">Quem divide a conta?</h2></div><span class="metric-icon">${icon('user')}</span></div><p class="muted text-small">Cadastre as duas pessoas. A primeira usa o medidor individual; a segunda fica com o consumo restante.</p><form data-name-form class="name-form"><div class="form-grid"><label class="field">Pessoa do medidor individual<input name="nomeMe" maxlength="40" autocomplete="off" placeholder="Digite o nome" value="${esc(state.cfg.nomeMe)}" required ${!writable()?'disabled':''}></label><label class="field">Outra pessoa<input name="nomeBro" maxlength="40" autocomplete="off" placeholder="Digite o nome" value="${esc(state.cfg.nomeBro)}" required ${!writable()?'disabled':''}></label></div><button class="button ${C.hasNames(state.cfg)?'secondary':'primary'}" ${!writable()?'disabled':''}>${icon('check')}${C.hasNames(state.cfg)?'Salvar nomes':'Adicionar pessoas'}</button><p class="hint">${C.hasNames(state.cfg)?'Mudar esses nomes não altera os nomes dos meses já salvos.':'O cálculo será liberado depois de salvar os dois nomes.'}</p></form></section>`;
@@ -140,20 +218,20 @@
     const greeting = state.demo ? 'Ana' : C.cleanName(state.snap?.profile?.nome || state.snap?.user?.user_metadata?.nome).split(' ')[0];
     $('pageHeading').textContent = greeting ? `Olá, ${greeting}.` : 'Boas-vindas ao Celestrick.';
     $('pageSubtitle').textContent = 'Sua energia em dia. Sua divisão sem complicação.';
-    return `<div class="view-stack"><section class="hero-card"><div class="hero-copy"><span class="eyebrow">${latest?esc(C.monthName(latest.id)):'Seu ponto de partida'}</span><h2>${latest?'Mais clareza.<br>Menos contas na cabeça.':'Cada kWh conta.<br>Comece pelo primeiro.'}</h2><p>${latest?'Acompanhe o consumo, organize os repasses e saiba quanto cada pessoa deve pagar.':'Adicione quem divide a conta e registre seu consumo. O resto fica organizado aqui.'}</p>${linkView(latest?'Fazer novo cálculo':'Calcular minha conta','calc','arrow-right','primary')}</div><div class="hero-stat"><div class="energy-orbit" aria-hidden="true"><span>${icon('zap')}</span></div><span class="stat-label">${latest?'Sua parte na última conta':'Sua parte na conta'}</span><strong>${fmt(latest?.meuValor)}</strong><span class="text-small">${latest?num(latest.meuKwh)+' kWh registrados':'0 kWh · Nenhum registro ainda'}</span></div></section><section class="stat-grid"><article class="stat-card"><span class="metric-icon blue">${icon('zap')}</span><span class="stat-label">Seu consumo</span><strong class="stat-value">${num(latest?.meuKwh)} <small>kWh</small></strong><span class="stat-caption">${latest?esc(C.monthName(latest.id,true))+' · medidor individual':'Comece salvando um cálculo'}</span></article><article class="stat-card"><span class="metric-icon">${icon('wallet')}</span><span class="stat-label">Total da conta</span><strong class="stat-value">${fmt(latest?.valorTotal)}</strong><span class="stat-caption">${latest?'Valor da fatura registrada':'Nenhuma fatura cadastrada'}</span></article><article class="stat-card"><span class="metric-icon ${due.length?'amber':'green'}">${icon('clock')}</span><span class="stat-label">Repasses pendentes</span><strong class="stat-value">${fmt(outstanding)}</strong><span class="stat-caption">${due.length?due.length+' registro(s) em aberto':'Nenhum repasse pendente'}</span></article><article class="stat-card"><span class="metric-icon green">${icon('trend')}</span><span class="stat-label">Variação de consumo</span><strong class="stat-value">${change===null?'0%':(change>0?'+':'')+num(change)+'%'}</strong><span class="stat-caption">${change===null?'Aguardando dois meses consecutivos':'Em relação ao mês anterior'}</span></article></section><div class="page-grid"><section class="card"><div class="card-head"><div><span class="eyebrow">Sua energia ao longo do tempo</span><h2 class="card-title">Seu consumo nos últimos meses</h2></div>${linkView('Análises','analytics','arrow-right','ghost small')}</div>${chart(state.history)}</section><section class="card next-action"><div class="card-head"><h2 class="card-title">Tudo no seu ritmo</h2>${icon('target')}</div><div class="progress-orbit"><strong>${state.history.length}<small>/ 50</small></strong><span>registros salvos</span></div><p class="muted">${state.history.length>=50?'Seu histórico chegou ao limite. Exporte uma cópia e escolha quais registros deseja apagar.':'Cada mês salvo deixa sua visão de consumo mais completa.'}</p>${linkView('Organizar histórico','history','history','secondary')}</section></div>${!C.hasNames(state.cfg)||state.history.length===0?nameForm():`<section class="card people-summary"><div><span class="eyebrow">Quem divide a conta</span><h2 class="card-title">${esc(state.cfg.nomeMe)} <span class="muted">&</span> ${esc(state.cfg.nomeBro)}</h2></div>${linkView('Editar pessoas','profile','user','ghost small')}</section>`}<section><div class="section-heading"><div><span class="eyebrow">Pequenas escolhas, bons hábitos</span><h2>Energia bem aproveitada</h2></div><button class="mini-link" data-tips>Ver todas as dicas ${icon('arrow-right')}</button></div>${tipsHTML(3)}</section></div>`;
+    return `<div class="view-stack"><section class="hero-card"><div class="hero-copy"><span class="eyebrow">${latest?esc(C.monthName(latest.id)):'Seu ponto de partida'}</span><h2>${latest?'Mais clareza.<br>Menos contas na cabeça.':'Cada kWh conta.<br>Comece pelo primeiro.'}</h2><p>${latest?'Acompanhe o consumo, organize os repasses e saiba quanto cada pessoa deve pagar.':'Adicione quem divide a conta e registre seu consumo. O resto fica organizado aqui.'}</p>${linkView(latest?'Fazer novo cálculo':'Calcular minha conta','calc','arrow-right','primary')}</div><div class="hero-stat">${A.render(currentAvatar()==='initial'?'volt':currentAvatar(),accountName(),'hero-mascot')}<span class="stat-label">${latest?'Sua parte na última conta':'Sua parte na conta'}</span><strong>${fmt(latest?.meuValor)}</strong><span class="text-small">${latest?num(latest.meuKwh)+' kWh registrados':'0 kWh · Nenhum registro ainda'}</span></div></section><section class="stat-grid"><article class="stat-card"><span class="metric-icon blue">${icon('zap')}</span><span class="stat-label">Seu consumo</span><strong class="stat-value">${num(latest?.meuKwh)} <small>kWh</small></strong><span class="stat-caption">${latest?esc(C.monthName(latest.id,true))+' · medidor individual':'Comece salvando um cálculo'}</span></article><article class="stat-card"><span class="metric-icon">${icon('wallet')}</span><span class="stat-label">Total da conta</span><strong class="stat-value">${fmt(latest?.valorTotal)}</strong><span class="stat-caption">${latest?'Valor da fatura registrada':'Nenhuma fatura cadastrada'}</span></article><article class="stat-card"><span class="metric-icon ${due.length?'amber':'green'}">${icon('clock')}</span><span class="stat-label">Repasses pendentes</span><strong class="stat-value">${fmt(outstanding)}</strong><span class="stat-caption">${due.length?due.length+' registro(s) em aberto':'Nenhum repasse pendente'}</span></article><article class="stat-card"><span class="metric-icon green">${icon('trend')}</span><span class="stat-label">Variação de consumo</span><strong class="stat-value">${change===null?'0%':(change>0?'+':'')+num(change)+'%'}</strong><span class="stat-caption">${change===null?'Aguardando dois meses consecutivos':'Em relação ao mês anterior'}</span></article></section><div class="page-grid"><section class="card"><div class="card-head"><div><span class="eyebrow">Sua energia ao longo do tempo</span><h2 class="card-title">Seu consumo nos últimos meses</h2></div>${linkView('Análises','analytics','arrow-right','ghost small')}</div>${chart(state.history)}</section><section class="card next-action"><div class="card-head"><h2 class="card-title">Tudo no seu ritmo</h2>${icon('target')}</div><div class="progress-orbit"><strong>${state.history.length}<small>/ 50</small></strong><span>registros salvos</span></div><p class="muted">${state.history.length>=50?'Seu histórico chegou ao limite. Exporte uma cópia e escolha quais registros deseja apagar.':'Cada mês salvo deixa sua visão de consumo mais completa.'}</p>${linkView('Organizar histórico','history','history','secondary')}</section></div>${!C.hasNames(state.cfg)||state.history.length===0?nameForm():`<section class="card people-summary"><div><span class="eyebrow">Quem divide a conta</span><h2 class="card-title">${esc(state.cfg.nomeMe)} <span class="muted">&</span> ${esc(state.cfg.nomeBro)}</h2></div>${linkView('Editar pessoas','profile','user','ghost small')}</section>`}<section><div class="section-heading"><div><span class="eyebrow">Pequenas escolhas, bons hábitos</span><h2>Energia bem aproveitada</h2></div><button class="mini-link" data-tips>Ver todas as dicas ${icon('arrow-right')}</button></div>${tipsHTML(3)}</section></div>`;
   }
   function calc() {
-    const names = C.hasNames(state.cfg), disabled = !names || (!active()&&!state.demo) || state.demo;
+    const names = C.hasNames(state.cfg), disabled = !names || (!active() && !state.demo);
     const d = state.draft;
     const field = (name, label, unit, hint = '', required = false) => `<label class="field">${label}<span class="input-wrap"><input name="${name}" id="input-${name}" inputmode="decimal" autocomplete="off" value="${esc(d[name]||'')}" placeholder="${required?'0':'0,00'}" ${required?'required':''}><span class="input-unit">${unit}</span></span>${hint?`<span class="hint">${hint}</span>`:''}</label>`;
-    return `<div class="view-stack">${!names?nameForm():`<div class="people-summary card compact"><span>${icon('user')} ${esc(state.cfg.nomeMe)} <span class="muted">&</span> ${esc(state.cfg.nomeBro)}</span>${linkView('Editar nomes','profile','settings','ghost small')}</div>`}<div class="calculator-layout"><form id="calculatorForm" class="view-stack"><fieldset ${disabled?'disabled':''} class="view-stack fieldset-reset"><section class="card"><div class="card-head"><div><span class="step-label">01 · Leitura</span><h2 class="card-title">Quanto você consumiu?</h2></div>${icon('calculator')}</div><div class="form-grid"><label class="field">Mês de referência<input type="month" name="mes" value="${esc(d.mes)}" required></label><label class="field">Vencimento <span class="optional">opcional</span><input type="date" name="vencimento" value="${esc(d.vencimento||'')}"></label>${field('ant','Leitura anterior','kWh','O número do seu medidor no início do período.',true)}${field('atu','Leitura atual','kWh','O número do mesmo medidor agora.',true)}</div><div class="meter-preview"><span>${icon('zap')} Consumo do seu medidor</span><strong id="meterPreview">${Number.isFinite(C.parse(d.atu))&&Number.isFinite(C.parse(d.ant))?num(Math.max(0,C.parse(d.atu)-C.parse(d.ant))):'0'} <small>kWh</small></strong></div></section><section class="card"><div class="card-head"><div><span class="step-label">02 · Fatura</span><h2 class="card-title">Os números da conta de luz</h2></div>${icon('file')}</div><div class="form-grid">${field('kwhTot','Consumo total da fatura','kWh','É o consumo do mês, não a leitura do relógio.',true)}${field('vTot','Valor total da fatura','R$','O total com taxas que aparece na conta.',true)}${field('cosip','Iluminação pública · COSIP','R$')}${field('band','Bandeira tarifária','R$')}${field('outros','Outros valores','R$','Multa, juros ou outros acréscimos.')}</div><p class="hint">Informe cada taxa uma vez. Elas serão retiradas do total para calcular o preço médio da energia.</p><label class="field">Como dividir a bandeira?<select name="bandMode"><option value="meio" ${d.bandMode!=='prop'?'selected':''}>Metade para cada pessoa</option><option value="prop" ${d.bandMode==='prop'?'selected':''}>Proporcional ao consumo</option></select></label><p class="hint">Energia proporcional ao consumo; COSIP e outros valores divididos igualmente.</p></section><div id="calcFeedback" class="error-text" role="alert"></div><button class="button primary calculate-button" type="submit">${icon('zap')} Calcular divisão</button></fieldset></form><div class="view-stack result-column"><section id="calculationResult" aria-live="polite">${resultHTML()}</section><section class="card compact"><h3>Talão sempre à mão</h3><p class="muted text-small">Selecione o PDF original para compartilhar pelo celular. Ele não é enviado automaticamente ao servidor.</p>${btn('Enviar talão em PDF','share-pdf','file','secondary',state.demo?'disabled':'')}<input type="file" id="pdfInput" accept="application/pdf,.pdf" hidden></section></div></div></div>`;
+    return `<div class="view-stack">${!names?nameForm():`<div class="people-summary card compact"><span>${icon('user')} ${esc(state.cfg.nomeMe)} <span class="muted">&</span> ${esc(state.cfg.nomeBro)}</span>${linkView('Editar nomes','profile','settings','ghost small')}</div>`}<div class="calculator-layout"><form id="calculatorForm" class="view-stack"><fieldset ${disabled?'disabled':''} class="view-stack fieldset-reset"><section class="card"><div class="card-head"><div><span class="step-label">01 · Leitura</span><h2 class="card-title">Quanto você consumiu?</h2></div>${icon('calculator')}</div><div class="form-grid date-row"><label class="field date-field"><span class="field-label">Mês de referência</span><input type="month" name="mes" value="${esc(d.mes)}" required></label><label class="field date-field"><span class="field-label">Vencimento <span class="optional">opcional</span></span><input type="date" name="vencimento" value="${esc(d.vencimento||'')}"></label></div><div class="form-grid">${field('ant','Leitura anterior','kWh','O número do seu medidor no início do período.',true)}${field('atu','Leitura atual','kWh','O número do mesmo medidor agora.',true)}</div><div class="meter-preview"><span>${icon('zap')} Consumo do seu medidor</span><strong id="meterPreview">${Number.isFinite(C.parse(d.atu))&&Number.isFinite(C.parse(d.ant))?num(Math.max(0,C.parse(d.atu)-C.parse(d.ant))):'0'} <small>kWh</small></strong></div></section><section class="card"><div class="card-head"><div><span class="step-label">02 · Fatura</span><h2 class="card-title">Os números da conta de luz</h2></div>${icon('file')}</div><div class="form-grid">${field('kwhTot','Consumo total da fatura','kWh','É o consumo do mês, não a leitura do relógio.',true)}${field('vTot','Valor total da fatura','R$','O total com taxas que aparece na conta.',true)}${field('cosip','Iluminação pública · COSIP','R$')}${field('band','Bandeira tarifária','R$')}${field('outros','Outros valores','R$','Multa, juros ou outros acréscimos.')}</div><p class="hint">Informe cada taxa uma vez. Elas serão retiradas do total para calcular o preço médio da energia.</p><label class="field">Como dividir a bandeira?<select name="bandMode"><option value="meio" ${d.bandMode!=='prop'?'selected':''}>Metade para cada pessoa</option><option value="prop" ${d.bandMode==='prop'?'selected':''}>Proporcional ao consumo</option></select></label><p class="hint">Energia proporcional ao consumo; COSIP e outros valores divididos igualmente.</p></section><div id="calcFeedback" class="error-text" role="alert"></div><button class="button primary calculate-button" type="submit">${icon('zap')} Calcular divisão</button></fieldset></form><div class="view-stack result-column"><section id="calculationResult" aria-live="polite">${resultHTML()}</section><section class="card compact"><h3>Talão sempre à mão</h3><p class="muted text-small">Selecione o PDF original para compartilhar pelo celular. Ele não é enviado automaticamente ao servidor.</p>${btn('Enviar talão em PDF','share-pdf','file','secondary',state.demo?'disabled':'')}<input type="file" id="pdfInput" accept="application/pdf,.pdf" hidden></section></div></div></div>`;
   }
   function resultHTML() {
     const r = state.result;
     if (!r?.ok) return `<div class="card result-empty">${empty('Sua divisão aparece aqui',C.hasNames(state.cfg)?'Preencha os dados da fatura e toque em Calcular divisão.':'Primeiro, adicione os dois nomes. Depois, preencha a conta para calcular.')}</div>`;
     const person = (p,index) => `<article class="person-card ${index?'second':''}"><div class="person-header"><span class="person-avatar">${esc(p.name.charAt(0).toUpperCase())}</span><div><h3>${esc(p.name)}</h3><span class="muted text-small">${index?'Consumo restante':'Medidor individual'} · ${num(p.kwh)} kWh</span></div></div><strong class="person-value">${fmt(p.total)}</strong><div class="breakdown">${[['Energia',p.energia],['COSIP · metade',p.cosip],[r.mode==='prop'?'Bandeira · proporcional':'Bandeira · metade',p.band],['Outros · metade',p.outros]].map(([label,value])=>`<div class="line-item"><span>${label}</span><strong>${fmt(value)}</strong></div>`).join('')}</div></article>`;
     const existing = state.history.some(row=>row.id===r.mes);
-    return `<div class="card result-card"><div class="card-head"><div><span class="eyebrow">${esc(C.monthName(r.mes))}</span><h2 class="card-title">Divisão pronta</h2></div><span class="badge success">${icon('check')} Conferido</span></div><div class="result-total"><span>Total da fatura</span><strong>${fmt(r.total)}</strong></div><div class="split-grid">${person(r.me,0)}${person(r.bro,1)}</div><p class="hint">Energia: R$ ${r.tarifa.toLocaleString('pt-BR',{minimumFractionDigits:4,maximumFractionDigits:4})}/kWh. Os centavos são distribuídos para que as duas partes somem exatamente o total.</p>${r.vencimento?`<p class="due-badge">${icon('calendar')} Vencimento: ${safeDate(r.vencimento)}</p>`:''}<div class="stack">${btn(existing?'Atualizar mês salvo':'Salvar no histórico','save-record','check','primary',(!writable()||!C.canSave(state.history,r.mes))?'disabled':'')}${btn('Compartilhar resumo','share-result','share','secondary',state.demo?'disabled':'')}</div>${!C.canSave(state.history,r.mes)?'<p class="error-text">Limite de 50 registros atingido. Apague um mês no Histórico para liberar espaço.</p>':''}</div>`;
+    return `<div class="card result-card"><div class="card-head"><div><span class="eyebrow">${esc(C.monthName(r.mes))}</span><h2 class="card-title">Divisão pronta</h2></div><span class="badge success">${icon('check')} Conferido</span></div><div class="result-total"><span>Total da fatura</span><strong>${fmt(r.total)}</strong></div><div class="split-grid">${person(r.me,0)}${person(r.bro,1)}</div><p class="hint">Energia: R$ ${r.tarifa.toLocaleString('pt-BR',{minimumFractionDigits:4,maximumFractionDigits:4})}/kWh. Os centavos são distribuídos para que as duas partes somem exatamente o total.</p>${r.vencimento?`<p class="due-badge">${icon('calendar')} Vencimento: ${safeDate(r.vencimento)}</p>`:''}<div class="stack">${state.demo?`<button type="button" class="button primary" data-auth="signup">Usar meus dados · teste grátis ${icon('arrow-right')}</button><p class="hint">Demonstração: os valores podem ser explorados, mas não são salvos na sua conta.</p>`:`${btn(existing?'Atualizar mês salvo':'Salvar no histórico','save-record','check','primary',(!writable()||!C.canSave(state.history,r.mes))?'disabled':'')}${btn('Compartilhar resumo','share-result','share','secondary')}`}</div>${!C.canSave(state.history,r.mes)?'<p class="error-text">Limite de 50 registros atingido. Apague um mês no Histórico para liberar espaço.</p>':''}</div>`;
   }
   function historyView() {
     const query = state.query.toLocaleLowerCase('pt-BR');
@@ -169,7 +247,7 @@
     if (!tips) return '';
     const all = tips.cards.slice(0,limit||tips.cards.length);
     const icons = { banho:'zap',clima:'plug',geladeira:'plug',luz:'lightbulb',espera:'clock',comparar:'calculator' };
-    return `<div class="tip-grid">${all.map((tip,index)=>`<article class="tip-card"><span class="tip-icon tip-${index%3}">${icon(icons[tip.id]||'lightbulb')}</span><span class="eyebrow">${esc(tip.tag)}</span><h3>${esc(tip.title)}</h3><p>${esc(tip.text)}</p><a class="mini-link" href="${esc(tips.sources[tip.source].url)}" target="_blank" rel="noopener noreferrer">${esc(tips.sources[tip.source].name.split(' — ')[0])} ${icon('arrow-right')}</a></article>`).join('')}</div>`;
+    return `<div class="tip-grid">${all.map((tip,index)=>`<article class="tip-card">${A.render(({banho:'chuveirao',clima:'lumi',geladeira:'frost',luz:'volt',espera:'lumi',comparar:'lumi'})[tip.id]||'lumi','','tip-mascot')}<span class="eyebrow">${esc(tip.tag)}</span><h3>${esc(tip.title)}</h3><p>${esc(tip.text)}</p><a class="mini-link" href="${esc(tips.sources[tip.source].url)}" target="_blank" rel="noopener noreferrer">${esc(tips.sources[tip.source].name.split(' — ')[0])} ${icon('arrow-right')}</a></article>`).join('')}</div>`;
   }
   function analytics() {
     const tabs = [['overview','Consumo'],['appliances','Aparelhos'],['forecast','Previsão'],['tips','Dicas']];
@@ -195,18 +273,44 @@
   }
   function paymentPanel() {
     const p = state.snap?.profile, access = state.snap?.access;
-    if(state.demo) return `<section class="card"><h3>O PRO cabe na sua rotina</h3><p class="muted">Sua conta começa com 72 horas de teste após a confirmação do e-mail.</p><button class="button primary" data-auth="signup">${icon('arrow-right')} Criar minha conta</button></section>`;
-    if(access==='pro') return `<section class="plan-card pro-active"><span class="badge success">${icon('check')} PRO ATIVO</span><h2>${p?.cortesia?'Seu PRO é vitalício.':'Seu acesso está ativo.'}</h2><p>${p?.cortesia?'Todas as funções desta versão, sem cobrança e sem renovação.':'Validade: '+(p?.pro_ate?new Date(p.pro_ate).toLocaleDateString('pt-BR'):'consulte seu perfil')+'.'}</p></section>`;
-    return `<section class="plan-card"><div class="card-head"><span class="badge warning">AMBIENTE DE TESTES</span>${icon('zap')}</div><span class="eyebrow">Celestrick PRO · plano anual</span><h2>Mais controle, o ano inteiro.</h2><div class="plan-price">${fmt(window.CELESTRICK_CONFIG.annualPrice)}<small>/ 12 meses</small></div><ul class="feature-list"><li>${icon('check')} Divisão, análises e ferramentas de consumo</li><li>${icon('check')} Até 50 meses no histórico local</li><li>${icon('check')} Resumo em imagem e compartilhamento do talão</li></ul><div class="warning-box">${icon('info')} <p>Integração de pagamento em teste. A confirmação de um pagamento fictício não ativa uma assinatura real.</p></div>${btn(state.pendingCheckout?'Continuar pagamento de teste':'Testar pagamento do PRO','checkout','arrow-right','primary',state.paymentBusy?'disabled':'')}<p class="hint">O Mercado Pago abre em sua própria página. A verificação do plano continua sendo feita pelo servidor.</p><div id="checkoutFeedback" role="status"></div></section>`;
+    if(state.demo) return `<section class="card" id="proPlan">${A.render('volt','','offer-avatar')}<span class="eyebrow">O próximo passo é seu</span><h3>Experimente com a sua conta de luz.</h3><p class="muted">Saiba quanto cada pessoa paga, guarde os meses e compartilhe uma divisão clara.</p><button type="button" class="button primary" data-auth="signup">Começar teste grátis ${icon('arrow-right')}</button><p class="hint">3 dias após confirmar o e-mail. Sem cartão de crédito.</p></section>`;
+    if(access==='pro') return `<section class="plan-card pro-active" id="proPlan"><span class="badge success">${icon('check')} PRO ATIVO</span><h2>${p?.cortesia?'Seu PRO é vitalício.':'Seu acesso está ativo.'}</h2><p>${p?.cortesia?'Todas as funções desta versão, sem cobrança e sem renovação.':'Validade: '+(p?.pro_ate?new Date(p.pro_ate).toLocaleDateString('pt-BR'):'consulte seu perfil')+'.'}</p></section>`;
+    return `<section class="plan-card" id="proPlan"><div class="card-head"><span class="badge warning">AMBIENTE DE TESTES</span>${icon('zap')}</div><span class="eyebrow">Celestrick PRO · plano anual</span><h2>Mais controle, o ano inteiro.</h2><div class="plan-price">${fmt(window.CELESTRICK_CONFIG.annualPrice)}<small>/ 12 meses</small></div><ul class="feature-list"><li>${icon('check')} Divisão, análises e ferramentas de consumo</li><li>${icon('check')} Até 50 meses no histórico local</li><li>${icon('check')} Resumo em imagem e compartilhamento do talão</li></ul><div class="warning-box">${icon('info')} <p>Integração de pagamento em teste. A confirmação de um pagamento fictício não ativa uma assinatura real.</p></div>${btn(state.pendingCheckout?'Continuar pagamento de teste':'Testar pagamento do PRO','checkout','arrow-right','primary',state.paymentBusy?'disabled':'')}<p class="hint">O Mercado Pago abre em sua própria página. A verificação do plano continua sendo feita pelo servidor.</p><div id="checkoutFeedback" role="status"></div></section>`;
   }
   function paymentsHTML() {
     const rows=state.payments;
     return `<section class="card"><div class="card-head"><div><span class="eyebrow">Acompanhamento no servidor</span><h2 class="card-title">Pagamentos do PRO</h2></div>${btn('Verificar','refresh-payments','refresh','ghost small',state.checkingPayments?'disabled':'')}</div>${new URLSearchParams(location.search).has('pagamento')?'<p class="warning-box">Você retornou do Mercado Pago. O retorno, por si só, não confirma uma aprovação. Verifique o status abaixo.</p>':''}${state.paymentsError?`<p class="error-text">${esc(state.paymentsError)}</p>`:''}<div class="payment-list">${rows.length?rows.map(row=>`<article class="payment-item"><div><strong>${fmt(row.valor)} · ${row.ambiente==='teste'?'Teste':'PRO anual'}</strong><p class="hint">${new Date(row.criado_em).toLocaleString('pt-BR')}</p></div><span class="badge ${row.status==='aprovado'?'success':row.status==='erro'?'danger':'warning'}">${row.status==='aprovado'?'Aprovado':row.status==='erro'?'Não concluído':'Aguardando confirmação'}</span>${row.status==='aprovado'&&row.ambiente==='teste'?'<p class="hint">Pagamento de teste aprovado. Seu plano não foi alterado.</p>':''}</article>`).join(''):'<p class="muted text-small">Toque em Verificar para consultar seus pagamentos. Não exibimos uma aprovação sem confirmação do servidor.</p>'}</div></section>`;
   }
   function profile() {
-    const snap=state.snap||{}, name=state.demo?'Ana':C.cleanName(snap.profile?.nome||snap.user?.user_metadata?.nome), email=state.demo?'Demonstração sem cadastro':snap.user?.email||'';
-    let legacy=false; try { legacy=!!localStorage.getItem('celestrick.hist'); } catch {}
-    return `<div class="view-stack"><div class="account-grid"><div class="view-stack"><section class="card account-card"><div class="person-header"><span class="profile-avatar">${esc((name||'C').charAt(0).toUpperCase())}</span><div><span class="eyebrow">Sua conta</span><h2>${esc(name||'Minha conta')}</h2><p class="muted account-email">${esc(email)}</p></div></div><form id="profileForm" class="view-stack"><label class="field">Como podemos chamar você?<input name="name" value="${esc(name)}" maxlength="60" autocomplete="name" required ${state.demo?'disabled':''}></label><button class="button secondary" ${state.demo?'disabled':''}>${icon('check')} Atualizar meu nome</button><p class="hint">Este é o nome usado nas boas-vindas do início.</p></form><div class="setting-row"><span>Plano atual</span><strong>${state.demo?'Demonstração':accessLabel(snap)}</strong></div>${snap.access==='teste'?'<div class="trial-countdown"><span>Seu teste termina em</span><strong id="trialCountdown">Verificando prazo…</strong><small>Prazo validado pelo servidor</small></div>':''}</section>${nameForm()}</div><div class="view-stack">${paymentPanel()}${!state.demo?paymentsHTML():''}</div></div><section class="card"><div class="card-head"><div><span class="eyebrow">Seus dados, sob seu controle</span><h2 class="card-title">Preferências e cópia de segurança</h2></div>${icon('settings')}</div><div class="settings-list"><div class="setting-row"><div><strong>Aparência</strong><p class="hint">Alterne entre claro e escuro.</p></div>${btn('Trocar tema','theme','moon','secondary small')}</div><div class="setting-row"><div><strong>Histórico e aparelhos</strong><p class="hint">Salvos neste navegador, separados por conta. Ainda não há sincronização na nuvem.</p></div>${btn('Baixar cópia','export-backup','download','secondary small',state.demo?'disabled':'')}</div><div class="setting-row"><div><strong>Restaurar uma cópia</strong><p class="hint">Importe um arquivo de backup do Celestrick. Você verá uma confirmação antes de alterar os dados.</p></div>${btn('Importar arquivo','import-backup','upload','secondary small',!writable()?'disabled':'')}<input type="file" id="backupInput" accept="application/json,.json" hidden></div>${legacy?`<div class="setting-row"><div><strong>Histórico de versões antigas</strong><p class="hint">Foi encontrado um histórico anterior ao login neste aparelho.</p></div>${btn('Importar histórico antigo','import-legacy','history','secondary small',!writable()?'disabled':'')}</div>`:''}<div class="setting-row"><div><strong>Atualizações</strong><p class="hint">Celestrick ${esc(window.CELESTRICK_CONFIG.version)}</p></div>${btn('Verificar atualização','update-check','refresh','secondary small')}</div><div class="setting-row"><div><strong>Leve o Celestrick com você</strong><p class="hint">Adicione o aplicativo à tela inicial do celular.</p></div>${btn('Instalar aplicativo','install','download','secondary small')}</div></div></section><section class="card help-card"><h3>Precisa de uma referência oficial?</h3><p class="muted text-small">Consulte o site da sua distribuidora para a fatura e os serviços de energia. O Celestrick é independente, sem vínculo com a Celesc.</p><a href="https://www.celesc.com.br/" target="_blank" rel="noopener noreferrer" class="mini-link">Acessar o site oficial da Celesc ${icon('arrow-right')}</a></section></div>`;
+    const snap = state.snap || {}, name = accountName(), email = state.demo ? 'Demonstração sem cadastro' : snap.user?.email || '';
+    let legacy = false; try { legacy = !!localStorage.getItem('celestrick.hist'); } catch {}
+    return `<div class="view-stack">
+      <div class="account-grid">
+        <div class="view-stack">
+          <section class="card account-card">
+            <div class="card-head"><div class="person-header">${A.render(currentAvatar(),name,'profile-avatar')}<div><span class="eyebrow">Sua conta</span><h2>${esc(name||'Minha conta')}</h2><p class="muted account-email">${esc(email)}</p></div></div></div>
+            ${!state.demo?`<button type="button" id="profileLogout" data-action="logout" class="button secondary profile-logout">${icon('logout')} Sair da conta</button>`:''}
+            <form id="profileForm" class="view-stack"><label class="field">Como podemos chamar você?<input name="name" value="${esc(name)}" maxlength="60" autocomplete="name" required ${state.demo?'disabled':''}></label><button class="button secondary" ${state.demo?'disabled':''}>${icon('check')} Atualizar meu nome</button><p class="hint">Este é o nome usado nas boas-vindas do início.</p></form>
+            <div class="setting-row"><span>Plano atual</span><strong>${state.demo?'Demonstração':accessLabel(snap)}</strong></div>
+            ${snap.access==='teste'&&!state.demo?'<div class="trial-countdown"><span>Tempo restante do teste grátis</span><strong id="trialCountdown" aria-live="off">Conferindo prazo…</strong><small>Prazo da sua conta, contado a partir da confirmação do e-mail</small></div>':''}
+          </section>
+          ${avatarPicker()}
+          ${nameForm()}
+        </div>
+        <div class="view-stack">${paymentPanel()}${!state.demo?paymentsHTML():''}</div>
+      </div>
+      <section class="card"><div class="card-head"><div><span class="eyebrow">Seus dados, sob seu controle</span><h2 class="card-title">Preferências e cópia de segurança</h2></div>${icon('settings')}</div>
+        <div class="settings-list">
+          <div class="setting-row"><div><strong>Aparência</strong><p class="hint">Alterne entre claro e escuro.</p></div>${btn('Trocar tema','theme','moon','secondary small')}</div>
+          <div class="setting-row"><div><strong>Histórico e aparelhos</strong><p class="hint">Salvos neste navegador, separados por conta. Ainda não há sincronização do histórico na nuvem.</p></div>${btn('Baixar cópia','export-backup','download','secondary small',state.demo?'disabled':'')}</div>
+          <div class="setting-row"><div><strong>Restaurar uma cópia</strong><p class="hint">Importe um backup do Celestrick. Você confirma antes de substituir os dados deste aparelho.</p></div>${btn('Importar arquivo','import-backup','upload','secondary small',!writable()?'disabled':'')}<input type="file" id="backupInput" accept="application/json,.json" hidden></div>
+          ${legacy?`<div class="setting-row"><div><strong>Histórico de versões antigas</strong><p class="hint">Foi encontrado um histórico anterior ao login neste aparelho.</p></div>${btn('Importar histórico antigo','import-legacy','history','secondary small',!writable()?'disabled':'')}</div>`:''}
+          <div class="setting-row"><div><strong>Atualizações</strong><p class="hint">Celestrick ${esc(window.CELESTRICK_CONFIG.version)}</p></div>${btn('Verificar atualização','update-check','refresh','secondary small')}</div>
+          <div class="setting-row"><div><strong>Leve o Celestrick com você</strong><p class="hint">Adicione o aplicativo à tela inicial do celular.</p></div>${btn('Instalar aplicativo','install','download','secondary small')}</div>
+        </div>
+      </section>
+      <section class="card help-card"><h3>Precisa de uma referência oficial?</h3><p class="muted text-small">Consulte o site da sua distribuidora para a fatura e os serviços de energia. O Celestrick é independente, sem vínculo com a Celesc.</p><a href="https://www.celesc.com.br/" target="_blank" rel="noopener noreferrer" class="mini-link">Acessar o site oficial da Celesc ${icon('arrow-right')}</a></section>
+    </div>`;
   }
   function render() {
     if(!state.loaded) return;
@@ -217,12 +321,40 @@
     updateAccount(); updateCountdown();
   }
   function updateCountdown() {
-    const el=$('trialCountdown'); if(!el)return;
-    const time=Date.parse(state.snap?.profile?.teste_fim||'');
-    if(!Number.isFinite(time)){el.textContent='Consulte o prazo novamente';return;}
-    const minutes=Math.max(0,Math.ceil((time-Date.now())/60000));
-    el.textContent=Math.floor(minutes/60)+'h '+String(minutes%60).padStart(2,'0')+'min';
-    // Este contador nunca concede acesso; somente o RPC decide o acesso.
+    const banner = $('trialBanner'), profileClock = $('trialCountdown');
+    if (!banner) return;
+    const visible = !state.demo && Boolean(state.uid) && state.snap?.access === 'teste';
+    banner.hidden = !visible;
+    if (!visible) { trialLastExpired = false; return; }
+    if (!banner.querySelector('[data-trial-unit]')) {
+      banner.innerHTML = `<div class="trial-copy"><span class="eyebrow">Seu teste grátis</span><strong id="trialMessage">Aproveite seus dias de teste.</strong><p class="hint" id="trialHint">Conheça os recursos com seus próprios dados.</p></div><div class="trial-clock" aria-label="Tempo restante" aria-live="off">${[['days','Dias'],['hours','Horas'],['minutes','Minutos'],['seconds','Segundos']].map(([unit,label])=>`<span class="trial-unit"><strong data-trial-unit="${unit}">00</strong><small>${label}</small></span>`).join('')}</div><div class="trial-action"><button type="button" class="button primary small" data-action="view-pro">Conhecer o PRO ${icon('arrow-right')}</button><small>Sem cobrança automática</small></div>`;
+    }
+    const end = Date.parse(state.snap?.profile?.teste_fim || '');
+    if (!Number.isFinite(end)) {
+      $('trialMessage').textContent = 'Estamos conferindo seu prazo.';
+      $('trialHint').textContent = 'Atualize seu acesso no Perfil para consultar o período.';
+      banner.querySelectorAll('[data-trial-unit]').forEach(node=>node.textContent='—');
+      if (profileClock) profileClock.textContent = 'Prazo em verificação';
+      return;
+    }
+    const seconds = Math.max(0, Math.ceil((end - Date.now()) / 1000));
+    const units = { days: Math.floor(seconds / 86400), hours: Math.floor(seconds / 3600) % 24, minutes: Math.floor(seconds / 60) % 60, seconds: seconds % 60 };
+    Object.entries(units).forEach(([unit,value]) => { const node=banner.querySelector(`[data-trial-unit="${unit}"]`); const label=String(value).padStart(2,'0'); if(node.textContent!==label)node.textContent=label; });
+    banner.classList.toggle('is-ending', seconds > 0 && seconds <= 86400);
+    banner.classList.toggle('is-expired', seconds === 0);
+    const message = seconds === 0 ? 'Seu prazo chegou ao fim. Conferindo acesso…' : seconds <= 86400 ? 'Você está no último dia do teste.' : 'Aproveite seus dias de teste.';
+    if ($('trialMessage').textContent !== message) $('trialMessage').textContent = message;
+    $('trialHint').textContent = seconds === 0 ? 'Seus registros continuam disponíveis para consulta e exportação.' : 'O período começa após a confirmação do e-mail.';
+    if (profileClock) profileClock.textContent = `${units.days} ${units.days === 1 ? 'dia' : 'dias'} · ${String(units.hours).padStart(2,'0')}:${String(units.minutes).padStart(2,'0')}:${String(units.seconds).padStart(2,'0')}`;
+    // Somente o servidor concede acesso. O relógio nunca renova o teste nem libera PRO.
+    if (seconds === 0) {
+      if (!trialLastExpired) { trialLastExpired = true; render(); }
+      const key = state.uid + ':' + end;
+      if (!trialRecheckPending && trialRecheckKey !== key) {
+        trialRecheckPending = true; trialRecheckKey = key;
+        window.CelestrickAuth.refreshAccess().finally(() => { trialRecheckPending = false; });
+      }
+    } else trialLastExpired = false;
   }
   async function saveRecord() {
     if(!requireWrite()||!state.result?.ok)return;
@@ -270,7 +402,7 @@
   }
   function backupFile() {
     if(state.dataError){
-      const raw={version:'3.2-recovery',createdAt:new Date().toISOString(),raw:{}};
+      const raw={version:'3.3-recovery',createdAt:new Date().toISOString(),raw:{}};
       for(const key of ['celestrick.hist','celestrick.cfg','celestrick.appliances'])raw.raw[key]=localStorage.getItem(state.prefix+key);
       return new File([JSON.stringify(raw,null,2)],'Celestrick-recuperacao-'+C.today()+'.json',{type:'application/json'});
     }
@@ -280,7 +412,7 @@
     if(!requireWrite()||!file)return;const importUid=state.uid;if(file.size>2e6)throw Error('Escolha um backup JSON de até 2 MB.');
     let data;try{data=JSON.parse(await file.text());}catch{throw Error('Este arquivo não é um backup JSON válido.');}
     if(state.uid!==importUid||!requireWrite())return;
-    if(data.app!=='Celestrick'||data.version!==2||!data.cfg||!Array.isArray(data.history)||!Array.isArray(data.appliances))throw Error('Escolha uma cópia de segurança exportada pelo Celestrick 3.2.');
+    if(data.app!=='Celestrick'||data.version!==2||!data.cfg||!Array.isArray(data.history)||!Array.isArray(data.appliances))throw Error('Escolha uma cópia de segurança exportada pelo Celestrick 3.2 ou 3.3.');
     const cfg={nomeMe:C.cleanName(data.cfg.nomeMe),nomeBro:C.cleanName(data.cfg.nomeBro),bandMode:data.cfg.bandMode==='prop'?'prop':'meio',goal:Math.max(0,C.parse(data.cfg.goal,true))||''};
     const history=C.normalizeHistory(data.history,cfg);
     if(history.length>50)throw Error('O arquivo contém mais de 50 registros. A importação não pode exceder esse limite.');
@@ -359,6 +491,9 @@
     const id=node?.dataset.id;
     switch(name){
       case 'profile':go('profile');break;
+      case 'view-pro':go('profile');$('proPlan')?.scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'start'});break;
+      case 'logout':await logout();break;
+      case 'save-avatar':await saveAvatar();break;
       case 'save-record':await saveRecord();break;
       case 'toggle-paid':await togglePaid(id);break;
       case 'delete-record':await deleteRecord(id);break;
@@ -382,6 +517,12 @@
   }
   document.addEventListener('click',event=>{
     const node=event.target.closest('button,a');if(!node||node.disabled)return;
+    if(node.dataset.avatar){
+      if(state.demo||avatarSaving||state.snap?.phase!=='authenticated')return;
+      avatarDraft=A.normalize(node.dataset.avatar);avatarError='';
+      document.querySelectorAll('[data-avatar]').forEach(button=>{const selected=button.dataset.avatar===avatarDraft;button.setAttribute('aria-pressed',String(selected));const check=button.querySelector('.avatar-check');if(check)check.innerHTML=selected?icon('check-circle'):'';});
+      $('saveAvatar').disabled=avatarDraft===currentAvatar();$('avatarFeedback').className='hint';$('avatarFeedback').textContent='Prévia selecionada. Toque em Salvar avatar para confirmar.';return;
+    }
     if(node.dataset.view){go(node.dataset.view);return;}
     if(node.dataset.go){go(node.dataset.go);return;}
     if(node.hasAttribute('data-tips')){state.analyticsTab='tips';go('analytics');return;}
@@ -389,7 +530,7 @@
     if(node.dataset.filter){state.filter=node.dataset.filter;render();return;}
     if(node.dataset.chart){state.selectedMonth=node.dataset.chart;const metric=state.view==='analytics'?state.chartMetric:'kwh',row=state.history.find(r=>r.id===state.selectedMonth);$('chartDetail').innerHTML=`<span>${C.monthName(state.selectedMonth)}</span><strong>${row?(metric==='kwh'?num(row.meuKwh)+' kWh':fmt(row.meuValor)):'0 · Sem registro'}</strong>`;document.querySelectorAll('[data-chart]').forEach(el=>{el.classList.toggle('is-selected',el===node);el.setAttribute('aria-pressed',String(el===node));});return;}
     if(node.dataset.action)action(node.dataset.action,node).catch(error=>toast(error.message||'Não foi possível concluir. Tente novamente.'));
-    if(node.dataset.auth){state.demo=false;$('workspace').hidden=true;}
+    if(node.dataset.auth){closeDemoOffer(false);state.demo=false;$('workspace').hidden=true;syncAccountControls();}
   });
   document.addEventListener('submit',async event=>{
     const form=event.target;if(!form.closest('#viewRoot'))return;event.preventDefault();
@@ -401,10 +542,11 @@
         // Persiste os nomes antigos nos registros antes de mudar os nomes atuais.
         replaceData([['celestrick.hist',state.history],['celestrick.cfg',next]]);state.cfg=next;state.result=null;render();toast('Pessoas adicionadas. Seu cálculo está liberado.');
       } else if(form.id==='calculatorForm'){
-        if(!requireWrite())return;state.draft=data;save('celestrick.draft',data);const result=C.calculate(data,state.cfg);
+        if(!state.demo&&!requireWrite())return;state.draft=data;if(!state.demo)save('celestrick.draft',data);const result=C.calculate(data,state.cfg);
         if(!result.ok){$('calcFeedback').textContent=result.errors.join(' ');state.result=null;$('calculationResult').innerHTML=resultHTML();return;}
         $('calcFeedback').textContent='';state.result=result;state.dirty=false;$('calculationResult').innerHTML=resultHTML();
         if(matchMedia('(max-width: 760px)').matches)$('calculationResult').scrollIntoView({behavior:'smooth',block:'start'});
+        if(state.demo)queueDemoOffer();
       } else if(form.id==='applianceForm'){
         if(!requireWrite())return;if(state.appliances.length>=100)throw Error('Você já adicionou 100 aparelhos. Remova algum para incluir outro.');
         const item=C.estimateAppliance(data),next=[...state.appliances,item];save('celestrick.appliances',next);state.appliances=next;render();toast('Aparelho adicionado à comparação.');
@@ -420,7 +562,7 @@
   document.addEventListener('input',event=>{
     const el=event.target;
     if(el.id==='historySearch'){const position=el.selectionStart;state.query=el.value;render();const search=$('historySearch');search.focus();search.setSelectionRange(position,position);return;}
-    if(el.closest('#calculatorForm')&&!state.demo){state.draft=Object.fromEntries(new FormData($('calculatorForm')));state.result=null;state.dirty=true;$('calculationResult').innerHTML=resultHTML();const consumed=C.parse(state.draft.atu)-C.parse(state.draft.ant);$('meterPreview').innerHTML=(Number.isFinite(consumed)?num(Math.max(0,consumed)):'0')+' <small>kWh</small>';clearTimeout(draftTimer);const prefix=state.prefix,draft={...state.draft};draftTimer=setTimeout(()=>{if(prefix===state.prefix&&writable())try{save('celestrick.draft',draft);}catch(error){toast(error.message);}},450);}
+    if(el.closest('#calculatorForm')){state.draft=Object.fromEntries(new FormData($('calculatorForm')));state.result=null;state.dirty=!state.demo;$('calculationResult').innerHTML=resultHTML();const consumed=C.parse(state.draft.atu)-C.parse(state.draft.ant);$('meterPreview').innerHTML=(Number.isFinite(consumed)?num(Math.max(0,consumed)):'0')+' <small>kWh</small>';clearTimeout(draftTimer);if(!state.demo){const prefix=state.prefix,draft={...state.draft};draftTimer=setTimeout(()=>{if(prefix===state.prefix&&writable())try{save('celestrick.draft',draft);}catch(error){toast(error.message);}},450);}}
   });
   document.addEventListener('change',async event=>{
     const el=event.target;
@@ -436,16 +578,19 @@
   $('dialogCancel').addEventListener('click',()=>closeConfirm(false));$('dialogConfirm').addEventListener('click',()=>closeConfirm(true));
   $('confirmDialog').addEventListener('cancel',event=>{event.preventDefault();closeConfirm(false);});
   $('demoButton').addEventListener('click',makeDemo);
-  $('backToLanding').addEventListener('click',()=>{state.demo=false;state.loaded=false;$('workspace').hidden=true;$('landing').hidden=false;window.scrollTo(0,0);});
+  $('backToLanding').addEventListener('click',()=>{closeDemoOffer(false);state.demo=false;state.loaded=false;$('workspace').hidden=true;$('landing').hidden=false;syncAccountControls();window.scrollTo(0,0);});
   $('themeToggle').addEventListener('click',()=>applyTheme(document.documentElement.dataset.theme==='dark'?'light':'dark'));
   $('installApp').addEventListener('click',()=>install().catch(()=>toast('Use o menu do navegador para instalar.')));
-  $('logoutBtn').addEventListener('click',async()=>{if(await confirmAction({title:'Sair da sua conta?',text:'Seu histórico permanece salvo neste aparelho e ficará disponível quando você entrar novamente com a mesma conta.',confirm:'Sair',iconName:'logout'})){try{++paymentEpoch;state.result=null;await window.CelestrickAuth.signOut();}catch(error){toast(error.message||'Não foi possível sair agora. Tente novamente.');}}});
+  ['logoutBtn','sidebarLogout'].forEach(id=>$(id)?.addEventListener('click',()=>logout().catch(error=>toast(error.message||'Não foi possível sair agora. Tente novamente.'))));
+  ['demoOfferClose','demoOfferLater'].forEach(id=>$(id)?.addEventListener('click',()=>closeDemoOffer()));
+  $('demoOfferDialog')?.addEventListener('cancel',event=>{event.preventDefault();closeDemoOffer();});
+  $('demoOfferDialog')?.addEventListener('click',event=>{if(event.target===event.currentTarget)closeDemoOffer();});
   addEventListener('online',()=>{updateConnectivity();if(state.uid)window.CelestrickAuth.refreshAccess();});addEventListener('offline',updateConnectivity);
   addEventListener('beforeinstallprompt',event=>{event.preventDefault();installPrompt=event;$('installApp').hidden=false;});
   addEventListener('appinstalled',()=>{$('installApp').hidden=true;toast('Celestrick adicionado à sua tela inicial.');});
   document.addEventListener('visibilitychange',()=>{if(!document.hidden&&state.uid&&!state.demo)window.CelestrickAuth.refreshAccess();});
   setInterval(()=>{if(!document.hidden&&state.uid&&!state.demo)window.CelestrickAuth.refreshAccess();},60000);
-  setInterval(updateCountdown,30000);
+  setInterval(()=>{if(!document.hidden)updateCountdown();},1000);
   addEventListener('storage',event=>{if(state.uid&&event.key?.startsWith(state.prefix)&&['celestrick.hist','celestrick.cfg','celestrick.appliances'].some(key=>event.key.endsWith(key))){const view=state.view;loadData(state.uid);state.view=view;render();toast('Dados atualizados por outra aba deste navegador.');}});
   $('applyUpdate').addEventListener('click',()=>{if(updateWaiting){applyingUpdate=true;updateWaiting.postMessage({type:'SKIP_WAITING'});}});
   $('dismissUpdate').addEventListener('click',()=>{$('updateNotice').hidden=true;});

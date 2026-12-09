@@ -1,4 +1,4 @@
-/* Celestrick 3.2 — autenticação. Contém somente configurações públicas. */
+/* Celestrick 3.3 — autenticação. Contém somente configurações públicas. */
 (function (global) {
   'use strict';
 
@@ -9,6 +9,8 @@
   const recoveryFromURL = !initialLinkError && ['recovery', 'invite'].includes(initialType);
   const PROFILE_FIELDS = 'id,nome,plano,cortesia,pro_ate,teste_inicio,teste_fim';
   const ALLOWED_ACCESS = new Set(['pro', 'teste', 'expirado', 'email_pendente', 'sem_acesso']);
+  // Preferência visual editável pelo usuário; nunca participa da autorização do plano.
+  const ALLOWED_AVATARS = new Set(['initial', 'volt', 'lumi', 'chuveirao', 'furacao', 'frost']);
 
   let client = null;
   let configuration = null;
@@ -29,11 +31,12 @@
   let authEventTimer = null;
   let captchaUIEpoch = 0;
   let observedUserId = null;
+  let avatarUpdateEpoch = 0;
   const listeners = [];
   let state = { user: null, profile: null, access: 'sem_acesso', phase: 'loading', error: null };
 
   const el = id => document.getElementById(id);
-  const snapshot = () => ({ ...state, profile: state.profile ? { ...state.profile } : null });
+  const snapshot = () => ({ ...state, user: state.user ? { ...state.user, user_metadata: { ...(state.user.user_metadata || {}) } } : null, profile: state.profile ? { ...state.profile } : null });
 
   function notify(patch) {
     if (destroyed) return;
@@ -106,7 +109,7 @@
   }
 
   function buttonLabel() {
-    return ({ login: 'Entrar na minha conta', signup: 'Criar conta gratuita', forgot: 'Enviar link de recuperação', recovery: 'Salvar nova senha' })[mode];
+    return ({ login: 'Entrar na minha conta', signup: 'Começar teste grátis', forgot: 'Enviar link de recuperação', recovery: 'Salvar nova senha' })[mode];
   }
 
   function field(id, wrapper, visible, required) {
@@ -221,7 +224,7 @@
     if (landing) landing.hidden = true;
     const titles = {
       login: ['Bom ter você por aqui.', 'Entre para continuar cuidando da sua energia.'],
-      signup: ['Sua energia merece atenção.', 'Crie sua conta e confirme o e-mail para começar as 72 horas de teste.'],
+      signup: ['Comece a cuidar da sua energia.', 'Experimente grátis por 3 dias, a partir da confirmação do seu e-mail. Sem cartão de crédito e sem cobrança automática.'],
       forgot: ['Vamos recuperar seu acesso?', 'Digite seu e-mail, conclua a verificação e clique em “Enviar link de recuperação”.'],
       recovery: ['Crie sua nova senha.', 'Escolha uma senha com pelo menos 8 caracteres e confirme abaixo.']
     };
@@ -242,7 +245,7 @@
     if (el('forgotPassword')) el('forgotPassword').hidden = mode !== 'login';
     if (el('authSwitch')) {
       el('authSwitch').hidden = mode === 'recovery';
-      el('authSwitch').textContent = mode === 'login' ? 'Ainda não tem conta? Criar conta' : 'Já tenho uma conta. Entrar';
+      el('authSwitch').textContent = mode === 'login' ? 'Ainda não tem conta? Experimentar grátis' : 'Já tenho uma conta. Entrar';
     }
     if (el('captchaBox')) el('captchaBox').hidden = mode === 'recovery';
     if (el('captchaHelp')) el('captchaHelp').hidden = mode === 'recovery';
@@ -381,7 +384,7 @@
       if (submittingMode === 'login') {
         result = await timeout(client.auth.signInWithPassword({ email, password, options: { captchaToken: token } }));
       } else if (submittingMode === 'signup') {
-        result = await timeout(client.auth.signUp({ email, password, options: { data: { nome: el('authName').value.trim() }, emailRedirectTo: configuration.siteUrl, captchaToken: token } }));
+        result = await timeout(client.auth.signUp({ email, password, options: { data: { nome: el('authName').value.trim(), celestrick_avatar: 'initial' }, emailRedirectTo: configuration.siteUrl, captchaToken: token } }));
       } else if (submittingMode === 'forgot') {
         result = await timeout(client.auth.resetPasswordForEmail(email, { redirectTo: configuration.siteUrl, captchaToken: token }));
       } else {
@@ -425,6 +428,7 @@
 
   async function signOut() {
     refreshEpoch++;
+    avatarUpdateEpoch++;
     formEpoch++;
     recoveryPending = false;
     linkErrorPending = false;
@@ -449,6 +453,23 @@
     if (error) throw new Error(translateError(error));
     if (!destroyed && epoch === refreshEpoch && state.user?.id === userId) notify({ profile: data });
     return data;
+  }
+
+  async function updateAvatar(value) {
+    const avatar = typeof value === 'string' ? value : '';
+    if (!ALLOWED_AVATARS.has(avatar)) throw new Error('Escolha a inicial ou um dos personagens do Celestrick.');
+    if (!client || !state.user || state.phase !== 'authenticated' || recoveryPending) throw new Error('Entre na sua conta para escolher seu avatar.');
+    const userId = state.user.id;
+    const epoch = refreshEpoch;
+    const updateEpoch = ++avatarUpdateEpoch;
+    const { data, error } = await timeout(client.auth.updateUser({ data: { celestrick_avatar: avatar } }));
+    // Se a sessão mudou durante a gravação, o callback de autenticação fará a
+    // leitura correta. Nunca publique a resposta anterior na conta atual.
+    if (destroyed || updateEpoch !== avatarUpdateEpoch || epoch !== refreshEpoch || state.user?.id !== userId) return null;
+    if (error) throw new Error(translateError(error));
+    if (!data?.user || data.user.id !== userId) throw new Error('Não foi possível confirmar o avatar. Entre novamente e tente outra vez.');
+    notify({ user: data.user });
+    return snapshot().user;
   }
 
   async function back() {
@@ -492,6 +513,7 @@
       if (destroyed) return;
       if (event === 'SIGNED_OUT') {
         refreshEpoch++;
+        avatarUpdateEpoch++;
         observedUserId = null;
         recoveryPending = false;
         notify({ user: null, profile: null, access: 'sem_acesso', phase: 'anonymous', error: null });
@@ -501,6 +523,7 @@
         recoveryPending = true;
         linkErrorPending = false;
         refreshEpoch++;
+        avatarUpdateEpoch++;
         observedUserId = session?.user?.id || null;
         notify({ user: session?.user || null, profile: null, access: 'sem_acesso', phase: 'recovery', error: null });
         if (!busy) open('recovery');
@@ -512,6 +535,7 @@
         if (observedUserId !== nextUserId) {
           observedUserId = nextUserId;
           refreshEpoch++;
+          avatarUpdateEpoch++;
           if (state.user && state.user.id !== nextUserId) {
             notify({ user: null, profile: null, access: 'sem_acesso', phase: 'loading', error: null });
           }
@@ -538,6 +562,7 @@
   function destroy() {
     destroyed = true;
     refreshEpoch++;
+    avatarUpdateEpoch++;
     formEpoch++;
     captchaUIEpoch++;
     clearTimeout(captchaLoadTimer);
@@ -549,5 +574,5 @@
     captchaWidget = null;
   }
 
-  global.CelestrickAuth = Object.freeze({ init, open, signOut, refreshAccess, updateName, getClient: () => client, getSnapshot: snapshot, destroy, translateError });
+  global.CelestrickAuth = Object.freeze({ init, open, signOut, refreshAccess, updateName, updateAvatar, getClient: () => client, getSnapshot: snapshot, destroy, translateError });
 })(window);
