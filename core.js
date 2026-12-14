@@ -1,4 +1,4 @@
-/* Celestrick 3.2 — cálculos e armazenamento local. Sem credenciais privadas. */
+/* Celestrick 3.4 — cálculos e armazenamento local. Sem credenciais privadas. */
 (function (root, factory) {
   const api = factory();
   if (typeof module === 'object' && module.exports) module.exports = api;

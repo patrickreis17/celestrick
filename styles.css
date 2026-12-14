@@ -484,3 +484,69 @@
 @media (max-width: 390px) {
   .trial-action .button { width: 100%; }
 }
+
+/* Celestrick 3.4: cloud status, review of differences and explicit updates. */
+.sync-notice {
+  display: grid;
+  grid-template-columns: 40px minmax(0,1fr) auto;
+  align-items: center;
+  gap: 14px;
+  margin: 0 0 22px;
+  padding: 17px 20px;
+  border: 1px solid var(--line);
+  border-radius: 17px;
+  background: var(--surface);
+}
+.sync-symbol { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 13px; background: var(--sky-soft); color: var(--sky); }
+.sync-notice[data-tone="success"] .sync-symbol { color: var(--good); background: var(--good-soft); }
+.sync-notice[data-tone="warning"] .sync-symbol { color: var(--amber); background: var(--amber-soft); }
+:root[data-theme="light"] .sync-notice[data-tone="warning"] .sync-symbol { color: #8a5b00; }
+.sync-notice[data-tone="working"] .sync-symbol { animation: cloud-pulse 1.5s ease-in-out infinite; }
+.sync-copy { min-width: 0; }
+.sync-copy strong { display: block; font-size: 13px; line-height: 1.5; }
+.sync-copy p { color: var(--muted); font-size: 12px; line-height: 1.6; margin-top: 3px; }
+.sync-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.cloud-panel { display: flex; flex-direction: column; gap: 18px; }
+.cloud-panel .sync-notice { background: var(--surface-2); margin: 0; }
+.cloud-panel .card-head > .icon { color: var(--sky); width: 28px; height: 28px; }
+.cloud-backup-row { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; border-top: 1px solid var(--line); padding-top: 18px; }
+#syncConflicts:empty { display: none; }
+#syncConflicts { display: grid; gap: 18px; }
+.sync-conflict { padding: 22px; border: 1px solid var(--line); border-radius: 17px; background: var(--surface-2); display: grid; gap: 18px; }
+.sync-conflict h3 { margin: 12px 0 9px; text-transform: capitalize; }
+.conflict-versions { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
+.conflict-version { min-width: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 13px; padding: 17px; display: grid; gap: 7px; }
+.conflict-version > strong { font-size: 23px; font-family: var(--display); }
+.conflict-version .hint { margin: 0; }
+.conflict-buttons { display: flex; gap: 10px; flex-wrap: wrap; }
+.conflict-buttons .button { flex: 1 1 210px; }
+.update-dialog { width: min(520px,calc(100% - 32px)); max-height: calc(100dvh - 40px); overflow-y: auto; margin: auto; padding: 30px; border: 1px solid var(--line); border-radius: 26px; color: var(--ink); background: var(--surface); box-shadow: 0 30px 90px rgba(0,0,0,.35); }
+.update-dialog::backdrop { background: rgba(3,8,16,.76); backdrop-filter: blur(5px); }
+.update-hero { display: flex; flex-direction: column; align-items: center; gap: 14px; text-align: center; }
+.update-hero img { object-fit: contain; width: 96px; height: 96px; }
+.update-hero h2 { font-size: 29px; max-width: 350px; }
+.update-hero p { color: var(--muted); font-size: 14px; }
+.update-preservation { margin: 24px 0 17px; display: flex; gap: 13px; padding: 18px; border-radius: 16px; background: var(--good-soft); }
+.update-preservation > .icon { color: var(--good); width: 25px; height: 25px; }
+.update-preservation strong { font-size: 14px; }
+.update-preservation p { margin-top: 5px; color: var(--muted); font-size: 12px; }
+.update-dialog-actions { display: grid; grid-template-columns: 1fr; gap: 10px; margin-top: 24px; }
+.update-dialog-actions .button { min-height: 48px; }
+@keyframes cloud-pulse { 0%,100% { opacity: 1; } 50% { opacity: .5; } }
+@media(max-width: 640px) {
+  .sync-notice { grid-template-columns: 34px minmax(0,1fr); gap: 10px; padding: 14px; border-radius: 15px; }
+  .sync-symbol { width: 34px; height: 34px; border-radius: 11px; }
+  .sync-symbol .icon { width: 21px; height: 21px; }
+  .sync-actions { grid-column: 2; }
+  .sync-actions .button { padding-inline: 0; min-height: 36px; font-size: 12px; border-color: transparent; }
+  .sync-copy strong { font-size: 12px; }
+  .sync-copy p { font-size: 11px; }
+  .sync-conflict { padding: 16px; }
+  .conflict-versions { grid-template-columns: 1fr; }
+  .conflict-version { padding: 15px; }
+  .conflict-buttons { flex-direction: column; }
+  .conflict-buttons .button { flex: auto; width: 100%; }
+  .update-dialog { padding: 23px; border-radius: 22px; }
+  .update-hero h2 { font-size: 26px; }
+}
+@media(prefers-reduced-motion: reduce) { .sync-notice[data-tone="working"] .sync-symbol { animation: none; } }

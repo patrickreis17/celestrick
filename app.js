@@ -1,4 +1,4 @@
-/* Celestrick 3.3 — interface, navegação e ferramentas. */
+/* Celestrick 3.4 — interface, navegação e ferramentas. */
 (() => {
   'use strict';
   const C = window.CelestrickCore;
@@ -12,11 +12,14 @@
   const linkView = (label, view, symbol, cls = 'secondary') => `<button type="button" class="button ${cls}" data-go="${view}">${symbol ? icon(symbol) : ''}${label}</button>`;
   const safeDate = iso => /^\d{4}-\d{2}-\d{2}$/.test(iso || '') ? iso.split('-').reverse().join('/') : 'Sem vencimento';
   const empty = (title, text, action = '') => `<div class="empty-state"><span class="empty-icon">${icon('zap')}</span><h3>${title}</h3><p>${text}</p>${action}</div>`;
-  const accessLabel = snap => snap?.access === 'pro' ? (snap.profile?.cortesia ? 'PRO vitalício · sem cobrança' : 'Celestrick PRO ativo') : snap?.access === 'teste' ? 'Teste grátis · 3 dias' : snap?.access === 'expirado' ? 'Teste encerrado' : 'Acesso em verificação';
+  const accessLabel = snap => snap?.access === 'pro' ? (snap.profile?.cortesia ? 'PRO vitalício · sem cobrança' : 'Celestrick PRO ativo') : snap?.access === 'teste' ? 'Teste grátis' : snap?.access === 'expirado' ? 'Teste encerrado' : 'Acesso em verificação';
   const namesOf = record => ({ nomeMe: record?.nomeMe || '', nomeBro: record?.nomeBro || '' });
-  const state = { demo: false, snap: null, uid: null, prefix: '', view: 'home', cfg: { nomeMe: '', nomeBro: '', bandMode: 'meio', goal: '' }, history: [], appliances: [], draft: {}, result: null, loaded: false, dataError: '', filter: 'all', query: '', analyticsTab: 'overview', chartMonths: 6, chartMetric: 'kwh', selectedMonth: '', pendingCheckout: null, payments: [], paymentsError: '', paymentBusy: false, checkingPayments: false, demoTip: '', dirty: false };
+  const state = { demo: false, snap: null, uid: null, prefix: '', view: 'home', cfg: { nomeMe: '', nomeBro: '', bandMode: 'meio', goal: '' }, history: [], appliances: [], draft: {}, result: null, loaded: false, dataError: '', sync: { phase: 'loading', pending: 0, conflicts: 0, writable: false }, syncConflicts: [], historyBusy: false, filter: 'all', query: '', analyticsTab: 'overview', chartMonths: 6, chartMetric: 'kwh', selectedMonth: '', pendingCheckout: null, payments: [], paymentsError: '', paymentBusy: false, checkingPayments: false, demoTip: '', dirty: false };
   let toastTimer, draftTimer, lastFocused, installPrompt = null, registration = null, updateWaiting = null, applyingUpdate = false;
   let confirmResolver = null, paymentEpoch = 0, checkoutEpoch = 0;
+  let historySync = null, historyEpoch = 0, syncTimer = null, offlineRecheck = '';
+  const historyControllers = new Set();
+  let lastUpdateFocus = null;
   let avatarEpoch = 0, avatarDraft = null, avatarSaving = false, avatarError = '';
   let demoOfferTimer = null, demoOfferOpened = false, demoOfferFocus = null;
   const demoViews = new Set();
@@ -24,7 +27,7 @@
   const currentAvatar = () => state.demo ? 'volt' : A.normalize(state.snap?.user?.user_metadata?.celestrick_avatar);
   const accountName = () => state.demo ? 'Ana' : C.cleanName(state.snap?.profile?.nome || state.snap?.user?.user_metadata?.nome);
   const trialDeadlineReached = () => state.snap?.access === 'teste' && Number.isFinite(Date.parse(state.snap?.profile?.teste_fim)) && Date.parse(state.snap.profile.teste_fim) <= Date.now();
-  const active = () => !state.demo && ['pro', 'teste'].includes(state.snap?.access) && state.snap?.phase === 'authenticated' && !trialDeadlineReached();
+  const active = () => !state.demo && ['pro', 'teste'].includes(state.snap?.access) && state.snap?.phase === 'authenticated' && !trialDeadlineReached() && (!state.snap?.offline || (Number.isFinite(state.snap.offlineUntil) && state.snap.offlineUntil > Date.now()));
   const writable = () => active() && !state.dataError;
   function toast(message) { const node = $('toast'); node.textContent = message; node.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => node.classList.remove('show'), 5000); }
   function confirmAction({ title, text, confirm = 'Confirmar', danger = false, iconName = 'info' }) {
@@ -78,11 +81,11 @@
   }
   function avatarPicker() {
     const selected = avatarDraft ?? currentAvatar();
-    const disabled = state.demo || state.snap?.phase !== 'authenticated' || avatarSaving;
-    return `<section class="card avatar-card"><div class="card-head"><div><span class="eyebrow">Seu jeito de aparecer</span><h2 class="card-title">Escolha seu avatar</h2></div>${icon('sparkles')}</div><p class="muted text-small">Sua inicial ou um personagem do Celestrick. A escolha acompanha sua conta nos outros aparelhos.</p><div id="avatarPicker" class="avatar-picker" role="group" aria-label="Escolher avatar">${A.choices.map(item => `<button type="button" class="avatar-option" data-avatar="${item.id}" aria-pressed="${selected === item.id}" aria-label="${esc(item.name)}" ${disabled ? 'disabled' : ''}>${A.render(item.id, accountName())}<span class="avatar-name">${esc(item.name)}</span><span class="avatar-check" aria-hidden="true">${selected === item.id ? icon('check-circle') : ''}</span></button>`).join('')}</div><button type="button" id="saveAvatar" data-action="save-avatar" class="button primary" ${disabled || selected === currentAvatar() ? 'disabled' : ''}>${icon('check')}${avatarSaving ? 'Salvando avatar…' : 'Salvar avatar'}</button><p id="avatarFeedback" class="${avatarError ? 'error-text' : 'hint'}" role="status">${esc(avatarError || (state.demo ? 'Crie sua conta para personalizar o perfil.' : 'Escolha uma opção e toque em Salvar avatar.'))}</p></section>`;
+    const disabled = state.demo || state.snap?.phase !== 'authenticated' || state.snap?.offline || avatarSaving;
+    return `<section class="card avatar-card"><div class="card-head"><div><span class="eyebrow">Seu jeito de aparecer</span><h2 class="card-title">Escolha seu avatar</h2></div>${icon('sparkles')}</div><p class="muted text-small">Sua inicial ou um personagem do Celestrick. A escolha acompanha sua conta nos outros aparelhos.</p><div id="avatarPicker" class="avatar-picker" role="group" aria-label="Escolher avatar">${A.choices.map(item => `<button type="button" class="avatar-option" data-avatar="${item.id}" aria-pressed="${selected === item.id}" aria-label="${esc(item.name)}" ${disabled ? 'disabled' : ''}>${A.render(item.id, accountName())}<span class="avatar-name">${esc(item.name)}</span><span class="avatar-check" aria-hidden="true">${selected === item.id ? icon('check-circle') : ''}</span></button>`).join('')}</div><button type="button" id="saveAvatar" data-action="save-avatar" class="button primary" ${disabled || selected === currentAvatar() ? 'disabled' : ''}>${icon('check')}${avatarSaving ? 'Salvando avatar…' : 'Salvar avatar'}</button><p id="avatarFeedback" class="${avatarError ? 'error-text' : 'hint'}" role="status">${esc(avatarError || (state.demo ? 'Crie sua conta para personalizar o perfil.' : state.snap?.offline ? 'Conecte à internet para salvar um avatar na conta.' : 'Escolha uma opção e toque em Salvar avatar.'))}</p></section>`;
   }
   async function saveAvatar() {
-    if (avatarSaving || state.demo || !state.uid || state.snap?.phase !== 'authenticated') return;
+    if (avatarSaving || state.demo || !state.uid || state.snap?.phase !== 'authenticated' || state.snap?.offline) return;
     const value = A.normalize(avatarDraft ?? currentAvatar());
     if (value === currentAvatar()) return;
     const uid = state.uid, epoch = ++avatarEpoch;
@@ -110,12 +113,230 @@
     }
   }
   function requireWrite() { if (writable()) return true; toast(state.demo ? 'Esta é uma demonstração. Crie sua conta para usar seus dados.' : 'Precisamos confirmar um acesso ativo para fazer esta alteração. Seus registros continuam disponíveis para consulta.'); return false; }
+  // History writes have one durable source: the per-account sync envelope.
+  // A network response can never select a different account for a queued write.
+  function closeHistorySync() {
+    ++historyEpoch;
+    clearTimeout(syncTimer);
+    historySync?.close();
+    historySync = null;
+    historyControllers.forEach(controller => controller.abort());
+    historyControllers.clear();
+    state.sync = { phase: 'loading', pending: 0, conflicts: 0, writable: false };
+    state.syncConflicts = [];
+    state.historyBusy = false;
+  }
+  function canSyncHistory(uid = state.uid, epoch = historyEpoch) {
+    return Boolean(uid && uid === state.uid && epoch === historyEpoch && !state.demo &&
+      state.snap?.user?.id === uid && state.snap?.phase === 'authenticated' &&
+      state.snap?.canSync === true && !state.snap?.offline && navigator.onLine !== false);
+  }
+  function historyWritable() {
+    return writable() && Boolean(historySync && state.sync?.writable) && !state.historyBusy;
+  }
+  function requireHistoryWrite() {
+    if (!requireWrite()) return false;
+    if (!historySync || !state.sync?.writable) {
+      toast(state.sync?.phase === 'unsupported' ? 'Atualize seu navegador para salvar e sincronizar com segurança. Sua cópia local continua disponível.' : 'Aguarde a preparação do histórico. Seus dados continuam neste aparelho.');
+      return false;
+    }
+    if (state.historyBusy) { toast('Aguarde o salvamento em andamento.'); return false; }
+    return true;
+  }
+  async function historyRequest(uid, epoch, path, options = {}) {
+    if (!canSyncHistory(uid, epoch)) throw Error('Sincronização pausada. Entre na conta com conexão para continuar.');
+    const client = window.CelestrickAuth.getClient();
+    let sessionTimer;
+    let sessionResult;
+    try {
+      sessionResult = await Promise.race([client.auth.getSession(), new Promise((_, reject) => { sessionTimer = setTimeout(() => reject(Error('A conexão da sessão demorou. Tente sincronizar novamente.')), 15000); })]);
+    } finally { clearTimeout(sessionTimer); }
+    const { data, error } = sessionResult;
+    if (error || data?.session?.user?.id !== uid || !data.session.access_token || !canSyncHistory(uid, epoch)) {
+      throw Error('Sua sessão mudou. Entre novamente para sincronizar.');
+    }
+    const controller = new AbortController();
+    historyControllers.add(controller);
+    const timer = setTimeout(() => controller.abort(), 20000);
+    try {
+      const response = await fetch(window.CELESTRICK_CONFIG.supabaseUrl + path, {
+        ...options,
+        cache: 'no-store',
+        signal: controller.signal,
+        headers: {
+          apikey: window.CELESTRICK_CONFIG.publishableKey,
+          Authorization: 'Bearer ' + data.session.access_token,
+          'Content-Type': 'application/json',
+          ...options.headers
+        }
+      });
+      if (!canSyncHistory(uid, epoch)) throw Error('A conta mudou durante a sincronização.');
+      let payload;
+      try { payload = await response.json(); } catch { throw Error('O servidor não devolveu uma resposta válida. Tente sincronizar novamente.'); }
+      if (!canSyncHistory(uid, epoch)) throw Error('A conta mudou durante a sincronização.');
+      if (!response.ok) {
+        if (response.status === 401 || response.status === 403) throw Error('Sua sessão precisa ser confirmada online para sincronizar.');
+        if (/Limite de 50 historicos/i.test(String(payload?.message))) throw Error('Limite de 50 historicos atingido');
+        if (response.status === 404 || payload?.code === 'PGRST202' || payload?.code === '42P01') throw Error('A configuração do histórico na nuvem precisa ser concluída. Os dados locais foram mantidos.');
+        throw Error(String(payload?.message || 'Não foi possível sincronizar agora. Tente novamente.'));
+      }
+      return payload;
+    } finally { clearTimeout(timer); historyControllers.delete(controller); }
+  }
+  function historyTransport(uid, epoch) {
+    return {
+      async list() {
+        const rows = [];
+        let last = '';
+        while (true) {
+          const query = new URLSearchParams({ select: 'id,user_id,dados,pago,criado_em,atualizado_em,excluido_em,versao', user_id: 'eq.' + uid, order: 'id.asc', limit: '200' });
+          if (last) query.set('id', 'gt.' + last);
+          const batch = await historyRequest(uid, epoch, '/rest/v1/historico_calculos?' + query.toString());
+          if (!Array.isArray(batch)) throw Error('O histórico da nuvem não pôde ser lido. Sua cópia local foi mantida.');
+          if (batch.some(row => row.user_id !== uid)) throw Error('A resposta do histórico não corresponde à sua conta.');
+          rows.push(...batch);
+          if (batch.length < 200) return rows;
+          const next = batch[batch.length - 1]?.id;
+          if (typeof next !== 'string' || next <= last) throw Error('A paginação do histórico não pôde ser validada.');
+          last = next;
+        }
+      },
+      push(parameters) {
+        return historyRequest(uid, epoch, '/rest/v1/rpc/sincronizar_historico', { method: 'POST', body: JSON.stringify(parameters) });
+      }
+    };
+  }
+  function queueHistorySync(delay = 400) {
+    clearTimeout(syncTimer);
+    const engine = historySync, uid = state.uid, epoch = historyEpoch;
+    if (!engine || !canSyncHistory(uid, epoch)) { updateSyncUI(); return; }
+    syncTimer = setTimeout(() => {
+      if (historySync !== engine || !canSyncHistory(uid, epoch)) return;
+      engine.sync().catch(error => {
+        if (historySync === engine) {
+          state.sync = { ...state.sync, phase: 'error', error: error.message };
+          updateSyncUI();
+        }
+      });
+    }, delay);
+  }
+  function acceptHistorySnapshot(snapshot, uid, epoch) {
+    if (uid !== state.uid || epoch !== historyEpoch || state.demo) return;
+    const changed = JSON.stringify(state.history) !== JSON.stringify(snapshot.history);
+    state.history = snapshot.history;
+    state.sync = snapshot.status;
+    state.syncConflicts = snapshot.conflicts || [];
+    // Names inside saved months travel with their calculations. Empty local
+    // preferences may start from that most recent month, without renaming it.
+    if (!state.cfg.nomeMe && !state.cfg.nomeBro && C.hasNames(state.history[0])) {
+      const next = { ...state.cfg, nomeMe: state.history[0].nomeMe, nomeBro: state.history[0].nomeBro };
+      try { save('celestrick.cfg', next); state.cfg = next; } catch {}
+    }
+    updateSyncUI();
+    const editing = document.activeElement?.closest('#viewRoot form');
+    if (changed && state.loaded && !editing && !state.dirty && ['home', 'history', 'analytics'].includes(state.view)) render();
+  }
+  async function startHistorySync(uid) {
+    const epoch = historyEpoch;
+    if (historySync || !uid || state.demo || state.dataError) return;
+    const engine = window.CelestrickSync.create({
+      userId: uid,
+      storage: localStorage,
+      legacyHistory: state.history,
+      config: state.cfg,
+      transport: historyTransport(uid, epoch),
+      canSync: () => canSyncHistory(uid, epoch),
+      onChange: snapshot => acceptHistorySnapshot(snapshot, uid, epoch),
+      onStatus: status => { if (uid === state.uid && epoch === historyEpoch) { state.sync = status; updateSyncUI(); } }
+    });
+    historySync = engine;
+    try {
+      await engine.open();
+      if (historySync !== engine || epoch !== historyEpoch || uid !== state.uid) { engine.close(); return; }
+      acceptHistorySnapshot(engine.snapshot(), uid, epoch);
+      queueHistorySync(100);
+    } catch (error) {
+      if (historySync === engine && epoch === historyEpoch) {
+        state.sync = { phase: 'error', pending: 0, conflicts: 0, writable: false, error: error.message };
+        updateSyncUI();
+      }
+    }
+  }
+  function syncPresentation() {
+    const sync = state.sync || {}, pending = Number(sync.pending) || 0;
+    const conflicts = state.syncConflicts.length;
+    const offline = navigator.onLine === false || state.snap?.offline === true;
+    if (sync.phase === 'unsupported') return { title: 'Navegador precisa de atualização', detail: 'O histórico pode ser consultado. Atualize o navegador para salvar com segurança.', tone: 'warning', symbol: 'alert' };
+    if (sync.phase === 'limit') return { title: 'Limite de 50 históricos na conta', detail: 'As alterações continuam neste aparelho. Exclua um mês da nuvem para liberar espaço.', tone: 'warning', symbol: 'info' };
+    if (sync.error || sync.phase === 'error') return { title: 'A sincronização precisa de atenção', detail: sync.error || 'Sua cópia local foi mantida. Tente novamente com conexão.', tone: 'warning', symbol: 'alert' };
+    if (conflicts) return { title: `${conflicts} ${conflicts === 1 ? 'mês precisa' : 'meses precisam'} da sua escolha`, detail: 'Há versões diferentes. Revise no Perfil; nenhuma escolha será feita por você.', tone: 'warning', symbol: 'alert' };
+    if (offline) return { title: 'Sem conexão · histórico neste aparelho', detail: pending ? `${pending} alteração(ões) aguardando envio. Abra o app com internet para sincronizar.` : 'Você pode consultar os meses já baixados. As alterações ficam guardadas neste aparelho.', tone: 'warning', symbol: 'cloud-off' };
+    if (!state.snap?.canSync) return { title: 'Conecte sua conta para sincronizar', detail: 'A cópia local e as alterações pendentes continuam guardadas.', tone: 'warning', symbol: 'lock' };
+    if (sync.phase === 'syncing') return { title: 'Sincronizando seu histórico…', detail: 'Conferindo os meses e enviando as alterações salvas.', tone: 'working', symbol: 'refresh' };
+    if (pending) return { title: `${pending} alteração(ões) aguardando envio`, detail: 'Já estão salvas neste aparelho. O envio acontece com o aplicativo aberto e conectado.', tone: 'warning', symbol: 'cloud-upload' };
+    if (sync.phase === 'synced') return { title: 'Histórico sincronizado', detail: 'Seus meses estão conferidos com a nuvem. Entre na mesma conta nos outros aparelhos.', tone: 'success', symbol: 'cloud-check' };
+    return { title: 'Preparando seu histórico…', detail: 'Conservando a cópia local antes de conectar à nuvem.', tone: 'working', symbol: 'cloud-upload' };
+  }
+  function syncStatusHTML() {
+    const status = syncPresentation();
+    return `<div class="sync-symbol">${icon(status.symbol)}</div><div class="sync-copy"><strong>${esc(status.title)}</strong><p>${esc(status.detail)}</p></div><div class="sync-actions">${state.syncConflicts.length ? btn('Revisar diferenças', 'review-sync', 'arrow-right', 'secondary small') : btn('Sincronizar', 'sync-now', 'refresh', 'ghost small', state.sync?.phase === 'syncing' || !canSyncHistory() ? 'disabled' : '')}</div>`;
+  }
+  function conflictVersionHTML(record, label) {
+    if (!record || record.deleted || record.excluido_em || record._deleted) return `<div class="conflict-version"><span class="eyebrow">${label}</span><strong>Registro excluído</strong><p class="hint">Esta versão mantém o mês apagado.</p></div>`;
+    const data = record.dados || record.record || record;
+    return `<div class="conflict-version"><span class="eyebrow">${label}</span><strong>${fmt(data.valorTotal)}</strong><p class="hint">${num(data.kwhTotal)} kWh · ${(record.pago ?? data.pago) ? 'Pago' : 'Pendente'}</p><p class="hint">${esc(data.nomeMe || 'Pessoa 1')} ${fmt(data.meuValor)}<br>${esc(data.nomeBro || 'Pessoa 2')} ${fmt(data.irmaoValor)}</p><p class="hint">Leituras ${num(data.leituraAnterior)} → ${num(data.leituraAtual)}<br>Vencimento: ${safeDate(data.vencimento)}</p></div>`;
+  }
+  function cloudPanel() {
+    if (state.demo) return '';
+    return `<section class="card cloud-panel" id="cloudPanel"><div class="card-head"><div><span class="eyebrow">Seu histórico acompanha você</span><h2 class="card-title">Celestrick Cloud</h2></div>${icon('cloud-check')}</div><div id="profileSyncStatus" class="sync-notice" data-tone="${syncPresentation().tone}">${syncStatusHTML()}</div><p class="hint">A nuvem sincroniza os meses, os valores, os nomes de cada divisão e a marcação de pago. Preferências, aparelhos, PDFs e rascunhos continuam neste aparelho.</p>${state.snap?.offline ? `<p class="hint">Acesso offline válido até ${esc(new Date(state.snap.offlineUntil).toLocaleString('pt-BR'))}. Conecte para revalidar sua conta.</p>` : ''}<div id="syncConflicts">${conflictsHTML()}</div><div class="cloud-backup-row">${btn('Baixar cópia completa', 'export-backup', 'download', 'secondary small')}<span class="hint">Inclui os registros locais e uma cópia das alterações pendentes.</span></div></section>`;
+  }
+  function conflictsHTML() {
+    return state.syncConflicts.map(conflict => `<article class="sync-conflict"><div><span class="badge warning">Revisão necessária</span><h3>${esc(C.monthName(conflict.month))}</h3><p class="muted text-small">${esc(conflict.message || 'Este mês foi alterado em mais de um aparelho. Compare as versões antes de escolher.')}</p></div><div class="conflict-versions">${conflictVersionHTML(conflict.localDeleted ? null : conflict.local, 'Neste aparelho')}${conflictVersionHTML(conflict.remoteDeleted ? null : conflict.remote, 'Na nuvem')}</div><div class="conflict-buttons">${btn('Usar a versão da nuvem', 'resolve-cloud', 'cloud-check', 'secondary', `data-id="${esc(conflict.id)}" ${!active() || state.historyBusy ? 'disabled' : ''}`)}${btn('Usar a versão deste aparelho', 'resolve-local', 'upload', 'secondary', `data-id="${esc(conflict.id)}" ${!active() || state.historyBusy ? 'disabled' : ''}`)}</div></article>`).join('');
+  }
+  function updateSyncUI() {
+    const visible = Boolean(state.uid && !state.demo && state.loaded);
+    const notice = $('syncNotice');
+    if (notice) {
+      notice.hidden = !visible;
+      if (visible) { notice.dataset.tone = syncPresentation().tone; const html = syncStatusHTML(); if (notice.innerHTML !== html) notice.innerHTML = html; }
+    }
+    const profileStatus = $('profileSyncStatus');
+    if (profileStatus && visible) { profileStatus.dataset.tone = syncPresentation().tone; const html = syncStatusHTML(); if (profileStatus.innerHTML !== html) profileStatus.innerHTML = html; }
+    const conflicts = $('syncConflicts');
+    if (conflicts && visible) { const html = conflictsHTML(); if (conflicts.innerHTML !== html) conflicts.innerHTML = html; }
+    updateConnectivity();
+  }
+  async function mutateHistory(operation) {
+    if (!requireHistoryWrite()) return false;
+    const uid = state.uid, engine = historySync, epoch = historyEpoch;
+    state.historyBusy = true;
+    try {
+      await operation(engine);
+      if (uid !== state.uid || epoch !== historyEpoch || engine !== historySync) return false;
+      acceptHistorySnapshot(engine.snapshot(), uid, epoch);
+      queueHistorySync();
+      return true;
+    } finally { if (uid === state.uid && epoch === historyEpoch) state.historyBusy = false; }
+  }
+  async function resolveHistoryConflict(id, choice) {
+    if (!requireHistoryWrite()) return;
+    const conflict = state.syncConflicts.find(item => item.id === id);
+    if (!conflict) return;
+    const uid = state.uid;
+    const deletionNotice = choice === 'local' && conflict.localDeleted ? 'Sua escolha vai manter a exclusão e remover o registro da nuvem quando sincronizar. ' : '';
+    const duplicationNotice = conflict.kind === 'duplicate' ? 'A outra versão exibida será excluída; se houver mais versões deste mês, você revisará uma por vez. ' : '';
+    const text = deletionNotice + duplicationNotice + (choice === 'cloud' ? 'A versão da nuvem será usada neste aparelho. Se o mês foi excluído na nuvem, ele continuará excluído.' : (conflict.localDeleted ? 'A cópia escolhida é a exclusão, e não os valores anteriores. Uma nova alteração na nuvem poderá exigir outra revisão.' : 'A versão deste aparelho será preparada para envio à nuvem. Se o mês foi excluído em outro aparelho, essa escolha recriará o registro. Uma nova alteração na nuvem poderá exigir outra revisão.'));
+    if (!(await confirmAction({ title: 'Confirmar sua escolha?', text, confirm: choice === 'cloud' ? 'Usar versão da nuvem' : 'Usar versão deste aparelho', iconName: 'cloud-check' })) || uid !== state.uid) return;
+    if (await mutateHistory(engine => engine.resolve(id, choice, conflict.token))) { render(); toast('Escolha salva. Confira o status da sincronização.'); }
+  }
+
   function freshDraft() {
     const month = C.currentMonth();
     const last = state.history.filter(row => row.id < month).sort((a, b) => b.id.localeCompare(a.id))[0];
     return { mes: month, ant: last ? C.localNumber(last.leituraAtual) : '', atu: '', kwhTot: '', vTot: '', cosip: '', band: '', outros: '', bandMode: state.cfg.bandMode || 'meio', vencimento: '' };
   }
   function loadData(uid) {
+    closeHistorySync();
     ++avatarEpoch; avatarDraft = null; avatarSaving = false; avatarError = ''; trialRecheckKey = ''; trialLastExpired = false;
     state.prefix = 'user:' + uid + ':'; state.uid = uid; state.dataError = ''; state.result = null; state.pendingCheckout = null; state.payments = []; state.paymentsError = ''; state.paymentBusy = false; state.checkingPayments = false;
     state.cfg={nomeMe:'',nomeBro:'',bandMode:'meio',goal:''};state.draft={};state.dirty=false;state.history=[];state.appliances=[];
@@ -136,6 +357,7 @@
     try { const theme = localStorage.getItem(state.prefix + 'celestrick.theme'); if (theme) applyTheme(JSON.parse(theme), false); } catch {}
   }
   function makeDemo() {
+    closeHistorySync();
     closeDemoOffer(false); demoViews.clear(); demoViews.add('home');
     state.demo = true; state.uid = null; state.prefix = ''; state.dataError = ''; state.loaded = true; state.view = 'home';
     state.cfg = { nomeMe: 'Ana', nomeBro: 'Lucas', bandMode: 'meio', goal: 200 };
@@ -168,7 +390,7 @@
     updateConnectivity();
   }
   function onAuthState(snapshot) {
-    if (state.uid && state.uid !== snapshot.user?.id) { closeConfirm(false); closeDemoOffer(false); clearTimeout(draftTimer); ++paymentEpoch; ++checkoutEpoch; ++avatarEpoch; }
+    if (state.uid && state.uid !== snapshot.user?.id) { closeHistorySync(); closeConfirm(false); closeDemoOffer(false); clearTimeout(draftTimer); ++paymentEpoch; ++checkoutEpoch; ++avatarEpoch; }
     state.snap = snapshot;
     syncAccountControls();
     if (snapshot.phase === 'loading' && !state.demo) { $('workspace').hidden = true; return; }
@@ -181,15 +403,18 @@
       $('landing').hidden = true; $('authPanel').hidden = true; $('workspace').hidden = false;
       if (new URLSearchParams(location.search).has('pagamento')) state.view = 'profile';
       updateAccount();
+      if (!historySync && !state.dataError) startHistorySync(snapshot.user.id);
+      else if (canSyncHistory()) queueHistorySync(250);
       // A revalidação não deve apagar um formulário em edição.
       if (accountChanged || !document.activeElement?.closest('#viewRoot form') || state.dataError || !active()) render();
       else updateCountdown();
       return;
     }
     if (snapshot.phase === 'anonymous' && !state.demo) {
-      if (state.uid) { state.uid = null; state.loaded = false; state.history = []; state.appliances = []; state.result = null; }
+      if (state.uid) { closeHistorySync(); state.uid = null; state.loaded = false; state.history = []; state.appliances = []; state.result = null; }
       $('workspace').hidden = true;
       if ($('trialBanner')) $('trialBanner').hidden = true;
+      if ($('syncNotice')) $('syncNotice').hidden = true;
       if ($('authPanel').hidden) $('landing').hidden = false;
     }
   }
@@ -273,9 +498,9 @@
   }
   function paymentPanel() {
     const p = state.snap?.profile, access = state.snap?.access;
-    if(state.demo) return `<section class="card" id="proPlan">${A.render('volt','','offer-avatar')}<span class="eyebrow">O próximo passo é seu</span><h3>Experimente com a sua conta de luz.</h3><p class="muted">Saiba quanto cada pessoa paga, guarde os meses e compartilhe uma divisão clara.</p><button type="button" class="button primary" data-auth="signup">Começar teste grátis ${icon('arrow-right')}</button><p class="hint">3 dias após confirmar o e-mail. Sem cartão de crédito.</p></section>`;
+    if(state.demo) return `<section class="card" id="proPlan">${A.render('volt','','offer-avatar')}<span class="eyebrow">O próximo passo é seu</span><h3>Experimente com a sua conta de luz.</h3><p class="muted">Saiba quanto cada pessoa paga, guarde os meses e compartilhe uma divisão clara.</p><button type="button" class="button primary" data-auth="signup">Começar teste grátis ${icon('arrow-right')}</button><p class="hint">1 dia após confirmar o e-mail. Sem cartão de crédito.</p></section>`;
     if(access==='pro') return `<section class="plan-card pro-active" id="proPlan"><span class="badge success">${icon('check')} PRO ATIVO</span><h2>${p?.cortesia?'Seu PRO é vitalício.':'Seu acesso está ativo.'}</h2><p>${p?.cortesia?'Todas as funções desta versão, sem cobrança e sem renovação.':'Validade: '+(p?.pro_ate?new Date(p.pro_ate).toLocaleDateString('pt-BR'):'consulte seu perfil')+'.'}</p></section>`;
-    return `<section class="plan-card" id="proPlan"><div class="card-head"><span class="badge warning">AMBIENTE DE TESTES</span>${icon('zap')}</div><span class="eyebrow">Celestrick PRO · plano anual</span><h2>Mais controle, o ano inteiro.</h2><div class="plan-price">${fmt(window.CELESTRICK_CONFIG.annualPrice)}<small>/ 12 meses</small></div><ul class="feature-list"><li>${icon('check')} Divisão, análises e ferramentas de consumo</li><li>${icon('check')} Até 50 meses no histórico local</li><li>${icon('check')} Resumo em imagem e compartilhamento do talão</li></ul><div class="warning-box">${icon('info')} <p>Integração de pagamento em teste. A confirmação de um pagamento fictício não ativa uma assinatura real.</p></div>${btn(state.pendingCheckout?'Continuar pagamento de teste':'Testar pagamento do PRO','checkout','arrow-right','primary',state.paymentBusy?'disabled':'')}<p class="hint">O Mercado Pago abre em sua própria página. A verificação do plano continua sendo feita pelo servidor.</p><div id="checkoutFeedback" role="status"></div></section>`;
+    return `<section class="plan-card" id="proPlan"><div class="card-head"><span class="badge warning">AMBIENTE DE TESTES</span>${icon('zap')}</div><span class="eyebrow">Celestrick PRO · plano anual</span><h2>Mais controle, o ano inteiro.</h2><div class="plan-price">${fmt(window.CELESTRICK_CONFIG.annualPrice)}<small>/ 12 meses</small></div><ul class="feature-list"><li>${icon('check')} Divisão, análises e ferramentas de consumo</li><li>${icon('check')} Até 50 meses de histórico sincronizado</li><li>${icon('check')} Resumo em imagem e compartilhamento do talão</li></ul><div class="warning-box">${icon('info')} <p>Integração de pagamento em teste. A confirmação de um pagamento fictício não ativa uma assinatura real.</p></div>${btn(state.pendingCheckout?'Continuar pagamento de teste':'Testar pagamento do PRO','checkout','arrow-right','primary',state.paymentBusy?'disabled':'')}<p class="hint">O Mercado Pago abre em sua própria página. A verificação do plano continua sendo feita pelo servidor.</p><div id="checkoutFeedback" role="status"></div></section>`;
   }
   function paymentsHTML() {
     const rows=state.payments;
@@ -285,12 +510,13 @@
     const snap = state.snap || {}, name = accountName(), email = state.demo ? 'Demonstração sem cadastro' : snap.user?.email || '';
     let legacy = false; try { legacy = !!localStorage.getItem('celestrick.hist'); } catch {}
     return `<div class="view-stack">
+      ${cloudPanel()}
       <div class="account-grid">
         <div class="view-stack">
           <section class="card account-card">
             <div class="card-head"><div class="person-header">${A.render(currentAvatar(),name,'profile-avatar')}<div><span class="eyebrow">Sua conta</span><h2>${esc(name||'Minha conta')}</h2><p class="muted account-email">${esc(email)}</p></div></div></div>
             ${!state.demo?`<button type="button" id="profileLogout" data-action="logout" class="button secondary profile-logout">${icon('logout')} Sair da conta</button>`:''}
-            <form id="profileForm" class="view-stack"><label class="field">Como podemos chamar você?<input name="name" value="${esc(name)}" maxlength="60" autocomplete="name" required ${state.demo?'disabled':''}></label><button class="button secondary" ${state.demo?'disabled':''}>${icon('check')} Atualizar meu nome</button><p class="hint">Este é o nome usado nas boas-vindas do início.</p></form>
+            <form id="profileForm" class="view-stack"><label class="field">Como podemos chamar você?<input name="name" value="${esc(name)}" maxlength="60" autocomplete="name" required ${state.demo||state.snap?.offline?'disabled':''}></label><button class="button secondary" ${state.demo||state.snap?.offline?'disabled':''}>${icon('check')} Atualizar meu nome</button><p class="hint">Este é o nome usado nas boas-vindas do início.</p></form>
             <div class="setting-row"><span>Plano atual</span><strong>${state.demo?'Demonstração':accessLabel(snap)}</strong></div>
             ${snap.access==='teste'&&!state.demo?'<div class="trial-countdown"><span>Tempo restante do teste grátis</span><strong id="trialCountdown" aria-live="off">Conferindo prazo…</strong><small>Prazo da sua conta, contado a partir da confirmação do e-mail</small></div>':''}
           </section>
@@ -302,8 +528,8 @@
       <section class="card"><div class="card-head"><div><span class="eyebrow">Seus dados, sob seu controle</span><h2 class="card-title">Preferências e cópia de segurança</h2></div>${icon('settings')}</div>
         <div class="settings-list">
           <div class="setting-row"><div><strong>Aparência</strong><p class="hint">Alterne entre claro e escuro.</p></div>${btn('Trocar tema','theme','moon','secondary small')}</div>
-          <div class="setting-row"><div><strong>Histórico e aparelhos</strong><p class="hint">Salvos neste navegador, separados por conta. Ainda não há sincronização do histórico na nuvem.</p></div>${btn('Baixar cópia','export-backup','download','secondary small',state.demo?'disabled':'')}</div>
-          <div class="setting-row"><div><strong>Restaurar uma cópia</strong><p class="hint">Importe um backup do Celestrick. Você confirma antes de substituir os dados deste aparelho.</p></div>${btn('Importar arquivo','import-backup','upload','secondary small',!writable()?'disabled':'')}<input type="file" id="backupInput" accept="application/json,.json" hidden></div>
+          <div class="setting-row"><div><strong>Histórico e aparelhos</strong><p class="hint">Históricos sincronizados com sua conta. Aparelhos e preferências continuam locais e são incluídos na cópia.</p></div>${btn('Baixar cópia','export-backup','download','secondary small',state.demo?'disabled':'')}</div>
+          <div class="setting-row"><div><strong>Restaurar uma cópia</strong><p class="hint">Importe um backup do Celestrick. Você confirma antes de substituir os meses carregados e sincronizar as mudanças.</p></div>${btn('Importar arquivo','import-backup','upload','secondary small',!writable()?'disabled':'')}<input type="file" id="backupInput" accept="application/json,.json" hidden></div>
           ${legacy?`<div class="setting-row"><div><strong>Histórico de versões antigas</strong><p class="hint">Foi encontrado um histórico anterior ao login neste aparelho.</p></div>${btn('Importar histórico antigo','import-legacy','history','secondary small',!writable()?'disabled':'')}</div>`:''}
           <div class="setting-row"><div><strong>Atualizações</strong><p class="hint">Celestrick ${esc(window.CELESTRICK_CONFIG.version)}</p></div>${btn('Verificar atualização','update-check','refresh','secondary small')}</div>
           <div class="setting-row"><div><strong>Leve o Celestrick com você</strong><p class="hint">Adicione o aplicativo à tela inicial do celular.</p></div>${btn('Instalar aplicativo','install','download','secondary small')}</div>
@@ -318,9 +544,13 @@
     $('pageHeading').textContent=headings[state.view][0]; $('pageSubtitle').textContent=headings[state.view][1];
     document.querySelectorAll('[data-view]').forEach(node=>{node.setAttribute('aria-current',node.dataset.view===state.view?'page':'false');node.classList.toggle('active',node.dataset.view===state.view);});
     $('viewRoot').innerHTML=({home,history:historyView,calc,analytics,profile}[state.view])();
-    updateAccount(); updateCountdown();
+    updateAccount(); updateCountdown(); updateSyncUI();
   }
   function updateCountdown() {
+    if (state.snap?.offline && state.snap.offlineUntil <= Date.now()) {
+      const key = state.uid + ':' + state.snap.offlineUntil;
+      if (offlineRecheck !== key) { offlineRecheck = key; window.CelestrickAuth.refreshAccess(); updateAccount(); }
+    }
     const banner = $('trialBanner'), profileClock = $('trialCountdown');
     if (!banner) return;
     const visible = !state.demo && Boolean(state.uid) && state.snap?.access === 'teste';
@@ -357,31 +587,40 @@
     } else trialLastExpired = false;
   }
   async function saveRecord() {
-    if(!requireWrite()||!state.result?.ok)return;
-    const r=state.result, previous=state.history.find(row=>row.id===r.mes);
-    if(!C.canSave(state.history,r.mes)){toast('Limite de 50 registros. Apague um mês no Histórico para liberar espaço.');return;}
-    if(previous&&!(await confirmAction({title:'Atualizar este mês?',text:`Já existe um registro de ${C.monthName(r.mes)}. Os valores serão substituídos e o repasse voltará a ficar pendente.`,confirm:'Atualizar registro',iconName:'refresh'})))return;
-    if(!requireWrite())return;
-    const record=C.recordFromResult(r); const next=C.upsert(state.history,record);
-    save('celestrick.hist',next); state.history=next; state.dirty=false;
-    toast('Conta de '+C.monthName(record.id)+' salva no histórico.');render();
+    if (!requireHistoryWrite() || !state.result?.ok) return;
+    const result = state.result, uid = state.uid;
+    const previous = state.history.find(row => row.id === result.mes);
+    if (!C.canSave(state.history, result.mes)) { toast('Limite de 50 registros. Apague um mês no Histórico para liberar espaço.'); return; }
+    if (previous && !(await confirmAction({ title: 'Atualizar este mês?', text: `Já existe um registro de ${C.monthName(result.mes)}. Os valores serão substituídos e o repasse voltará a ficar pendente. A alteração será sincronizada com sua conta.`, confirm: 'Atualizar registro', iconName: 'refresh' }))) return;
+    if (uid !== state.uid) return;
+    const record = C.recordFromResult(result);
+    if (await mutateHistory(engine => engine.upsert(record))) {
+      state.dirty = false;
+      render();
+      toast('Conta salva neste aparelho. Acompanhe o envio no indicador da nuvem.');
+    }
   }
   async function togglePaid(id) {
-    if(!requireWrite())return; const record=state.history.find(row=>row.id===id);if(!record)return;
-    const nextValue=!record.pago;
-    const ok=await confirmAction({title:nextValue?'Confirmar repasse como pago?':'Marcar como não pago?',text:nextValue?`Você confirma o recebimento de ${fmt(record.irmaoValor)} de ${record.nomeBro||'quem divide a conta'}, referente a ${C.monthName(record.id)}?`:`O repasse de ${C.monthName(record.id)} voltará a aparecer como pendente.`,confirm:nextValue?'Sim, marcar pago':'Sim, marcar não pago',iconName:nextValue?'check':'refresh'});
-    if(!ok||!requireWrite())return; const next=state.history.map(row=>row.id===id?{...row,pago:nextValue,pagoEm:nextValue?new Date().toISOString():null}:row);save('celestrick.hist',next);state.history=next;render();toast(nextValue?'Repasse marcado como pago.':'Repasse marcado como não pago.');
+    if (!requireHistoryWrite()) return;
+    const record = state.history.find(row => row.id === id), uid = state.uid;
+    if (!record) return;
+    const nextValue = !record.pago;
+    const ok = await confirmAction({ title: nextValue ? 'Confirmar repasse como pago?' : 'Marcar como não pago?', text: nextValue ? `Você confirma o recebimento de ${fmt(record.irmaoValor)} de ${record.nomeBro || 'quem divide a conta'}, referente a ${C.monthName(record.id)}? A marcação será sincronizada com seus aparelhos.` : `O repasse de ${C.monthName(record.id)} voltará a aparecer como pendente nos seus aparelhos.`, confirm: nextValue ? 'Sim, marcar pago' : 'Sim, marcar não pago', iconName: nextValue ? 'check' : 'refresh' });
+    if (!ok || uid !== state.uid) return;
+    if (await mutateHistory(engine => engine.setPaid(id, nextValue))) { render(); toast(nextValue ? 'Repasse marcado como pago. Alteração salva para sincronizar.' : 'Repasse marcado como não pago. Alteração salva para sincronizar.'); }
   }
   async function deleteRecord(id) {
-    if(!requireWrite())return; const row=state.history.find(item=>item.id===id);if(!row)return;
-    if(!(await confirmAction({title:'Excluir este registro?',text:`A conta de ${C.monthName(id)} será removida deste aparelho. Esta ação não poderá ser desfeita pelo aplicativo.`,confirm:'Excluir registro',danger:true,iconName:'trash'}))||!requireWrite())return;
-    const next=state.history.filter(item=>item.id!==id);save('celestrick.hist',next);state.history=next;render();toast('Registro excluído.');
+    if (!requireHistoryWrite() || !state.history.some(row => row.id === id)) return;
+    const uid = state.uid;
+    if (!(await confirmAction({ title: 'Excluir este registro?', text: `A conta de ${C.monthName(id)} será excluída desta conta e dos demais aparelhos quando sincronizarem. O aplicativo não oferece desfazer.`, confirm: 'Excluir registro', danger: true, iconName: 'trash' })) || uid !== state.uid) return;
+    if (await mutateHistory(engine => engine.remove(id))) { render(); toast('Registro excluído neste aparelho. A exclusão aguarda sincronização.'); }
   }
   async function deleteAll() {
-    if(!requireWrite()||!state.history.length)return;
-    if(!(await confirmAction({title:'Apagar todo o histórico?',text:`Tem certeza de que deseja apagar os ${state.history.length} registros desta conta neste aparelho?`,confirm:'Sim, continuar',danger:true,iconName:'trash'})))return;
-    if(!(await confirmAction({title:'Você não poderá recuperar novamente',text:'Todos os registros serão apagados deste aparelho. O aplicativo não consegue desfazer essa ação. Uma cópia exportada antes da exclusão continua sendo sua única forma de restaurar os registros.',confirm:'Apagar todo o histórico',danger:true,iconName:'trash'}))||!requireWrite())return;
-    save('celestrick.hist',[]);state.history=[];state.result=null;state.filter='all';state.query='';render();toast('Histórico apagado. Seus nomes e aparelhos foram mantidos.');
+    if (!requireHistoryWrite() || !state.history.length) return;
+    const uid = state.uid;
+    if (!(await confirmAction({ title: 'Apagar todo o histórico?', text: `Tem certeza de que deseja apagar os ${state.history.length} registros carregados nesta conta? As exclusões serão enviadas à nuvem e aos outros aparelhos.`, confirm: 'Sim, continuar', danger: true, iconName: 'trash' })) || uid !== state.uid) return;
+    if (!(await confirmAction({ title: 'Você não poderá recuperar novamente', text: 'O aplicativo não oferece desfazer essa exclusão. Baixe uma cópia antes, se quiser guardar os registros. Meses novos ainda não recebidos de outro aparelho poderão aparecer na próxima sincronização.', confirm: 'Apagar todo o histórico', danger: true, iconName: 'trash' })) || uid !== state.uid) return;
+    if (await mutateHistory(engine => engine.clear())) { state.result = null; state.filter = 'all'; state.query = ''; render(); toast('Exclusões salvas para sincronizar. Seus nomes e aparelhos foram mantidos.'); }
   }
   function openRecord(id) {
     const row=state.history.find(item=>item.id===id);if(!row)return;
@@ -401,43 +640,64 @@
     else if(result==='shared')toast('Resumo compartilhado.');
   }
   function backupFile() {
-    if(state.dataError){
-      const raw={version:'3.3-recovery',createdAt:new Date().toISOString(),raw:{}};
-      for(const key of ['celestrick.hist','celestrick.cfg','celestrick.appliances'])raw.raw[key]=localStorage.getItem(state.prefix+key);
-      return new File([JSON.stringify(raw,null,2)],'Celestrick-recuperacao-'+C.today()+'.json',{type:'application/json'});
+    const recovery = historySync?.exportRecovery() || null;
+    if (state.dataError) {
+      const raw = { version: '3.4-recovery', createdAt: new Date().toISOString(), raw: {}, cloudRecovery: recovery };
+      for (const key of ['celestrick.hist', 'celestrick.cfg', 'celestrick.appliances', 'celestrick.cloud.v1']) raw.raw[key] = localStorage.getItem(state.prefix + key);
+      return new File([JSON.stringify(raw, null, 2)], 'Celestrick-recuperacao-' + C.today() + '.json', { type: 'application/json' });
     }
-    return new File([JSON.stringify({app:'Celestrick',version:2,createdAt:new Date().toISOString(),cfg:state.cfg,history:state.history,appliances:state.appliances},null,2)],'Celestrick-backup-'+C.today()+'.json',{type:'application/json'});
+    return new File([JSON.stringify({ app: 'Celestrick', version: 2, sourceVersion: '3.4.0', createdAt: new Date().toISOString(), cfg: state.cfg, history: state.history, appliances: state.appliances, cloudRecovery: recovery }, null, 2)], 'Celestrick-backup-' + C.today() + '.json', { type: 'application/json' });
+  }
+  async function replaceImportedHistory(history, settings) {
+    const prefix = state.prefix;
+    const previous = settings.map(([key]) => [prefix + key, localStorage.getItem(prefix + key)]);
+    return mutateHistory(async engine => {
+      // Preferences are local. If the atomic history commit fails, restore them.
+      replaceData(settings);
+      try { await engine.replace(history); }
+      catch (error) {
+        try { previous.forEach(([key, raw]) => raw === null ? localStorage.removeItem(key) : localStorage.setItem(key, raw)); }
+        catch { if (state.prefix === prefix) state.dataError = 'A importação precisa de revisão. Baixe uma cópia de recuperação antes de continuar.'; }
+        throw error;
+      }
+    });
   }
   async function importBackup(file) {
-    if(!requireWrite()||!file)return;const importUid=state.uid;if(file.size>2e6)throw Error('Escolha um backup JSON de até 2 MB.');
-    let data;try{data=JSON.parse(await file.text());}catch{throw Error('Este arquivo não é um backup JSON válido.');}
-    if(state.uid!==importUid||!requireWrite())return;
-    if(data.app!=='Celestrick'||data.version!==2||!data.cfg||!Array.isArray(data.history)||!Array.isArray(data.appliances))throw Error('Escolha uma cópia de segurança exportada pelo Celestrick 3.2 ou 3.3.');
-    const cfg={nomeMe:C.cleanName(data.cfg.nomeMe),nomeBro:C.cleanName(data.cfg.nomeBro),bandMode:data.cfg.bandMode==='prop'?'prop':'meio',goal:Math.max(0,C.parse(data.cfg.goal,true))||''};
-    const history=C.normalizeHistory(data.history,cfg);
-    if(history.length>50)throw Error('O arquivo contém mais de 50 registros. A importação não pode exceder esse limite.');
-    if(data.appliances.length>100||data.appliances.some(item=>!item||!Number.isFinite(item.kwh)||item.kwh<0||!Number.isFinite(item.cost)||item.cost<0))throw Error('A lista de aparelhos desse backup não é válida.');
-    const appliances=data.appliances.map((item,i)=>({...item,id:String(item.id||'import-'+i),name:C.cleanName(item.name)||'Aparelho'}));
-    if(!(await confirmAction({title:'Restaurar esta cópia?',text:`Serão restaurados ${history.length} registros e ${appliances.length} aparelhos. Os dados atuais desta conta no aparelho serão substituídos. Baixe sua cópia atual antes, se quiser conservá-la.`,confirm:'Restaurar cópia',iconName:'upload'}))||state.uid!==importUid||!requireWrite())return;
-    replaceData([['celestrick.hist',history],['celestrick.cfg',cfg],['celestrick.appliances',appliances]]);
-    state.cfg=cfg;state.history=history;state.appliances=appliances;state.draft=freshDraft();state.result=null;render();toast('Cópia restaurada neste aparelho.');
+    if (!requireHistoryWrite() || !file) return;
+    const uid = state.uid;
+    if (file.size > 8e6) throw Error('Escolha um backup JSON de até 8 MB.');
+    let data;
+    try { data = JSON.parse(await file.text()); } catch { throw Error('Este arquivo não é um backup JSON válido.'); }
+    if (uid !== state.uid || !requireHistoryWrite()) return;
+    if (data.app !== 'Celestrick' || data.version !== 2 || !data.cfg || !Array.isArray(data.history) || !Array.isArray(data.appliances)) throw Error('Escolha uma cópia de segurança exportada pelo Celestrick 3.2, 3.3 ou 3.4.');
+    const cfg = { nomeMe: C.cleanName(data.cfg.nomeMe), nomeBro: C.cleanName(data.cfg.nomeBro), bandMode: data.cfg.bandMode === 'prop' ? 'prop' : 'meio', goal: Math.max(0, C.parse(data.cfg.goal, true)) || '' };
+    const history = C.normalizeHistory(data.history, cfg);
+    if (history.length > 50) throw Error('O arquivo contém mais de 50 registros. A importação não pode exceder esse limite.');
+    if (data.appliances.length > 100 || data.appliances.some(item => !item || !Number.isFinite(item.kwh) || item.kwh < 0 || !Number.isFinite(item.cost) || item.cost < 0)) throw Error('A lista de aparelhos desse backup não é válida.');
+    const appliances = data.appliances.map((item, i) => ({ ...item, id: String(item.id || 'import-' + i), name: C.cleanName(item.name) || 'Aparelho' }));
+    if (!(await confirmAction({ title: 'Restaurar esta cópia?', text: `Serão restaurados ${history.length} meses e ${appliances.length} aparelhos. Os meses carregados atualmente serão substituídos, e as alterações seguirão para a nuvem. Baixe sua cópia atual antes. Informações internas de sessão e de sincronização do arquivo não serão aplicadas.`, confirm: 'Restaurar cópia', iconName: 'upload' })) || uid !== state.uid) return;
+    if (await replaceImportedHistory(history, [['celestrick.cfg', cfg], ['celestrick.appliances', appliances]])) {
+      state.cfg = cfg; state.appliances = appliances; state.draft = freshDraft(); state.result = null; render();
+      toast('Cópia restaurada neste aparelho. Confira o envio à nuvem.');
+    }
   }
   async function importLegacy() {
-    if(!requireWrite())return;
-    const cfg=C.readJson(localStorage,'celestrick.cfg',{}), old=C.normalizeHistory(C.readJson(localStorage,'celestrick.hist',[]),cfg);
-    const unique=old.filter(row=>!state.history.some(saved=>saved.id===row.id));
-    if(state.history.length+unique.length>50)throw Error('A importação ultrapassaria 50 registros. Exporte e organize o histórico antes de importar.');
-    if(!(await confirmAction({title:'Importar histórico antigo?',text:`Serão adicionados ${unique.length} meses que ainda não estão nesta conta. Meses duplicados e os dados originais serão mantidos como estão.`,confirm:'Importar registros',iconName:'history'}))||!requireWrite())return;
-    const next=[...state.history,...unique].sort((a,b)=>b.id.localeCompare(a.id));
-    const nextCfg=!C.hasNames(state.cfg)&&C.hasNames(cfg)?{...state.cfg,nomeMe:C.cleanName(cfg.nomeMe),nomeBro:C.cleanName(cfg.nomeBro)}:state.cfg;
-    replaceData([['celestrick.hist',next],['celestrick.cfg',nextCfg]]);state.history=next;state.cfg=nextCfg;
-    render();toast('Histórico antigo importado. Os registros originais foram mantidos.');
+    if (!requireHistoryWrite()) return;
+    const uid = state.uid;
+    const cfg = C.readJson(localStorage, 'celestrick.cfg', {});
+    const old = C.normalizeHistory(C.readJson(localStorage, 'celestrick.hist', []), cfg);
+    const unique = old.filter(row => !state.history.some(saved => saved.id === row.id));
+    if (state.history.length + unique.length > 50) throw Error('A importação ultrapassaria 50 registros. Exporte e organize o histórico antes de importar.');
+    if (!(await confirmAction({ title: 'Importar histórico antigo?', text: `Serão adicionados ${unique.length} meses que ainda não estão nesta conta. Os dados originais serão mantidos e os meses importados serão enviados à nuvem.`, confirm: 'Importar registros', iconName: 'history' })) || uid !== state.uid) return;
+    const next = [...state.history, ...unique].sort((a, b) => b.id.localeCompare(a.id));
+    const cfgNext = !C.hasNames(state.cfg) && C.hasNames(cfg) ? { ...state.cfg, nomeMe: C.cleanName(cfg.nomeMe), nomeBro: C.cleanName(cfg.nomeBro) } : state.cfg;
+    if (await replaceImportedHistory(next, [['celestrick.cfg', cfgNext]])) { state.cfg = cfgNext; render(); toast('Histórico antigo importado. Os registros originais foram mantidos.'); }
   }
   function validCheckout(url) {
     try { const u=new URL(url);return u.protocol==='https:'&&['www.mercadopago.com.br','mercadopago.com.br','sandbox.mercadopago.com.br'].includes(u.hostname)&&!u.username&&!u.password; }catch{return false;}
   }
   async function checkout() {
-    if(state.demo||state.paymentBusy)return;if(state.snap?.access==='pro'){toast('Seu PRO já está ativo. Não é necessário pagar.');return;}
+    if(state.demo||state.paymentBusy)return;if(state.snap?.offline){toast('Conecte à internet para abrir o pagamento de teste.');return;}if(state.snap?.access==='pro'){toast('Seu PRO já está ativo. Não é necessário pagar.');return;}
     const client=window.CelestrickAuth.getClient();if(!client||!state.snap?.user)return;
     const checkoutUid=state.uid, generation=checkoutEpoch;
     if(!(await confirmAction({title:'Abrir pagamento de teste?',text:'Esta etapa é para testar a integração do Celestrick. Use somente os dados de teste do Mercado Pago. Um pagamento fictício não altera seu plano.',confirm:'Continuar teste',iconName:'wallet'})))return;
@@ -455,7 +715,7 @@
     finally{if(state.uid===checkoutUid&&generation===checkoutEpoch){state.paymentBusy=false;document.querySelectorAll('[data-action="checkout"]').forEach(el=>el.disabled=false);}}
   }
   async function loadPayments() {
-    if(state.demo||state.checkingPayments||!state.snap?.user)return;
+    if(state.demo||state.checkingPayments||!state.snap?.user)return;if(state.snap?.offline){toast('Conecte à internet para verificar os pagamentos.');return;}
     const epoch=++paymentEpoch,uid=state.snap.user.id;state.checkingPayments=true;state.paymentsError='';
     document.querySelectorAll('[data-action="refresh-payments"]').forEach(el=>el.disabled=true);
     try {
@@ -475,8 +735,11 @@
     if(persist)try{localStorage.setItem('celestrick.appearance',theme);if(state.uid)save('celestrick.theme',theme);}catch{}
   }
   function updateConnectivity() {
-    const offline=!navigator.onLine;$('offlineBanner').hidden=!offline;
-    $('connectionStatus').innerHTML=`<i class="status-dot ${offline?'amber':'green'}"></i><span>${offline?'Sem conexão':'Dados neste aparelho'}</span>`;
+    const offline=navigator.onLine===false || state.snap?.offline === true;
+    $('offlineBanner').hidden=!offline||Boolean(state.uid&&!state.demo);
+    $('offlineBanner').textContent=active()?'Você está usando o acesso offline deste aparelho. As alterações ficam salvas para enviar quando a conexão voltar.':'Sem conexão. Consulte os registros deste aparelho e conecte para confirmar seu acesso.';
+    const label=offline?'Sem conexão':state.uid&&!state.demo?(state.sync?.phase==='synced'?'Nuvem conectada':state.sync?.phase==='syncing'?'Sincronizando…':'Histórico local + nuvem'):'Pronto para começar';
+    $('connectionStatus').innerHTML=`<i class="status-dot ${offline?'amber':'green'}"></i><span>${label}</span>`;
   }
   async function install() {
     if(installPrompt){const prompt=installPrompt;installPrompt=null;await prompt.prompt();await prompt.userChoice;$('installApp').hidden=true;return;}
@@ -487,10 +750,49 @@
     if(!registration){toast('Abra o aplicativo pelo endereço publicado para verificar atualizações.');return;}
     try{await registration.update();if(registration.waiting){updateWaiting=registration.waiting;$('updateNotice').hidden=false;}else toast('Verificação concluída. Nenhuma atualização pronta para instalar.');}catch{toast('Não foi possível verificar agora. Tente com a internet conectada.');}
   }
+  function openUpdateDialog() {
+    if (!updateWaiting) return;
+    const dialog = $('updateDialog');
+    const count = Number(state.sync?.pending) || 0;
+    $('updatePending').textContent = count ? `${count} alteração(ões) aguardando envio estão guardadas neste aparelho. Elas continuarão pendentes após a atualização. Não é necessário limpar os dados do navegador.` : 'O aplicativo será reaberto. Seu rascunho de cálculo será salvo antes de atualizar.';
+    $('updateFeedback').textContent = '';
+    if (!dialog.open) { lastUpdateFocus = document.activeElement; dialog.showModal(); $('laterUpdate').focus(); }
+  }
+  function closeUpdateDialog() {
+    $('updateDialog')?.close();
+    if (lastUpdateFocus?.isConnected) lastUpdateFocus.focus();
+  }
+  function persistDraftBeforeLeaving() {
+    if (!state.uid || state.demo || !state.dirty) return;
+    clearTimeout(draftTimer);
+    save('celestrick.draft', state.draft);
+  }
+  function applyReadyUpdate() {
+    if (!updateWaiting) { closeUpdateDialog(); return; }
+    if (state.historyBusy) { $('updateFeedback').textContent = 'Aguarde o salvamento terminar antes de atualizar.'; return; }
+    try { persistDraftBeforeLeaving(); }
+    catch (error) { $('updateFeedback').textContent = error.message + ' A atualização foi pausada para você conservar seu rascunho.'; return; }
+    applyingUpdate = true;
+    $('confirmUpdate').disabled = true;
+    $('confirmUpdate').textContent = 'Atualizando…';
+    updateWaiting.postMessage({ type: 'SKIP_WAITING' });
+    // If activation does not occur, do not silently discard the current page.
+    setTimeout(() => {
+      if (!applyingUpdate) return;
+      $('confirmUpdate').disabled = false;
+      $('confirmUpdate').innerHTML = 'Atualizar agora' + icon('refresh');
+      $('updateFeedback').textContent = 'A atualização ainda não terminou. Tente novamente ou continue usando esta versão.';
+    }, 15000);
+  }
+
   async function action(name,node) {
     const id=node?.dataset.id;
     switch(name){
       case 'profile':go('profile');break;
+      case 'review-sync':go('profile');$('cloudPanel')?.scrollIntoView({behavior:'smooth',block:'start'});break;
+      case 'sync-now':if(historySync){await window.CelestrickAuth.refreshAccess();queueHistorySync(0);}break;
+      case 'resolve-cloud':await resolveHistoryConflict(id,'cloud');break;
+      case 'resolve-local':await resolveHistoryConflict(id,'local');break;
       case 'view-pro':go('profile');$('proPlan')?.scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'start'});break;
       case 'logout':await logout();break;
       case 'save-avatar':await saveAvatar();break;
@@ -518,7 +820,7 @@
   document.addEventListener('click',event=>{
     const node=event.target.closest('button,a');if(!node||node.disabled)return;
     if(node.dataset.avatar){
-      if(state.demo||avatarSaving||state.snap?.phase!=='authenticated')return;
+      if(state.demo||avatarSaving||state.snap?.phase!=='authenticated'||state.snap?.offline)return;
       avatarDraft=A.normalize(node.dataset.avatar);avatarError='';
       document.querySelectorAll('[data-avatar]').forEach(button=>{const selected=button.dataset.avatar===avatarDraft;button.setAttribute('aria-pressed',String(selected));const check=button.querySelector('.avatar-check');if(check)check.innerHTML=selected?icon('check-circle'):'';});
       $('saveAvatar').disabled=avatarDraft===currentAvatar();$('avatarFeedback').className='hint';$('avatarFeedback').textContent='Prévia selecionada. Toque em Salvar avatar para confirmar.';return;
@@ -540,7 +842,7 @@
         if(!requireWrite())return;const next={...state.cfg,nomeMe:C.cleanName(data.nomeMe),nomeBro:C.cleanName(data.nomeBro)};
         if(!C.hasNames(next)){toast('Preencha os nomes das duas pessoas.');return;}
         // Persiste os nomes antigos nos registros antes de mudar os nomes atuais.
-        replaceData([['celestrick.hist',state.history],['celestrick.cfg',next]]);state.cfg=next;state.result=null;render();toast('Pessoas adicionadas. Seu cálculo está liberado.');
+        save('celestrick.cfg',next);state.cfg=next;state.result=null;render();toast('Pessoas adicionadas. Seu cálculo está liberado.');
       } else if(form.id==='calculatorForm'){
         if(!state.demo&&!requireWrite())return;state.draft=data;if(!state.demo)save('celestrick.draft',data);const result=C.calculate(data,state.cfg);
         if(!result.ok){$('calcFeedback').textContent=result.errors.join(' ');state.result=null;$('calculationResult').innerHTML=resultHTML();return;}
@@ -585,19 +887,29 @@
   ['demoOfferClose','demoOfferLater'].forEach(id=>$(id)?.addEventListener('click',()=>closeDemoOffer()));
   $('demoOfferDialog')?.addEventListener('cancel',event=>{event.preventDefault();closeDemoOffer();});
   $('demoOfferDialog')?.addEventListener('click',event=>{if(event.target===event.currentTarget)closeDemoOffer();});
-  addEventListener('online',()=>{updateConnectivity();if(state.uid)window.CelestrickAuth.refreshAccess();});addEventListener('offline',updateConnectivity);
+  addEventListener('online',()=>{updateSyncUI();if(state.uid)window.CelestrickAuth.refreshAccess().then(()=>queueHistorySync(100));});addEventListener('offline',()=>{clearTimeout(syncTimer);updateSyncUI();if(state.uid)window.CelestrickAuth.refreshAccess();});
   addEventListener('beforeinstallprompt',event=>{event.preventDefault();installPrompt=event;$('installApp').hidden=false;});
   addEventListener('appinstalled',()=>{$('installApp').hidden=true;toast('Celestrick adicionado à sua tela inicial.');});
   document.addEventListener('visibilitychange',()=>{if(!document.hidden&&state.uid&&!state.demo)window.CelestrickAuth.refreshAccess();});
   setInterval(()=>{if(!document.hidden&&state.uid&&!state.demo)window.CelestrickAuth.refreshAccess();},60000);
   setInterval(()=>{if(!document.hidden)updateCountdown();},1000);
-  addEventListener('storage',event=>{if(state.uid&&event.key?.startsWith(state.prefix)&&['celestrick.hist','celestrick.cfg','celestrick.appliances'].some(key=>event.key.endsWith(key))){const view=state.view;loadData(state.uid);state.view=view;render();toast('Dados atualizados por outra aba deste navegador.');}});
-  $('applyUpdate').addEventListener('click',()=>{if(updateWaiting){applyingUpdate=true;updateWaiting.postMessage({type:'SKIP_WAITING'});}});
+  addEventListener('storage',event=>{
+    if(!state.uid||!event.key?.startsWith(state.prefix)||state.demo)return;
+    if(event.key===state.prefix+'celestrick.cfg'||event.key===state.prefix+'celestrick.appliances'){
+      if(document.activeElement?.closest('#viewRoot form'))return;
+      try{const cfg=C.readJson(localStorage,state.prefix+'celestrick.cfg',state.cfg);state.cfg={...state.cfg,...cfg};const apps=C.readJson(localStorage,state.prefix+'celestrick.appliances',state.appliances);if(Array.isArray(apps))state.appliances=apps;if(!state.dirty)render();}catch(error){toast(error.message);}
+    }
+  });
+  $('applyUpdate').addEventListener('click',openUpdateDialog);
+  $('confirmUpdate').addEventListener('click',applyReadyUpdate);
+  $('laterUpdate').addEventListener('click',closeUpdateDialog);
+  $('updateDialog').addEventListener('cancel',event=>{event.preventDefault();closeUpdateDialog();});
+  addEventListener('pagehide',()=>{try{persistDraftBeforeLeaving();}catch{}});
   $('dismissUpdate').addEventListener('click',()=>{$('updateNotice').hidden=true;});
   if('serviceWorker' in navigator&&/^https?:$/.test(location.protocol)){
     let refreshing=false;
     navigator.serviceWorker.addEventListener('controllerchange',()=>{if(refreshing||!applyingUpdate)return;refreshing=true;location.reload();});
-    addEventListener('load',async()=>{try{registration=await navigator.serviceWorker.register('sw.js');const ready=()=>{if(registration.waiting){updateWaiting=registration.waiting;$('updateNotice').hidden=false;}};ready();registration.addEventListener('updatefound',()=>{const worker=registration.installing;worker?.addEventListener('statechange',()=>{if(worker.state==='installed'&&navigator.serviceWorker.controller)ready();});});}catch{}});
+    addEventListener('load',async()=>{try{registration=await navigator.serviceWorker.register('sw.js',{updateViaCache:'none'});const ready=()=>{if(registration.waiting){updateWaiting=registration.waiting;$('updateNotice').hidden=false;}};ready();registration.addEventListener('updatefound',()=>{const worker=registration.installing;worker?.addEventListener('statechange',()=>{if(worker.state==='installed'&&navigator.serviceWorker.controller)ready();});});}catch{}});
   }
   try{applyTheme(localStorage.getItem('celestrick.appearance')||'dark',false);}catch{applyTheme('dark',false);}
   updateConnectivity();

@@ -1,6 +1,6 @@
 /* Somente configurações públicas. Chaves privadas ficam no Supabase. */
 window.CELESTRICK_CONFIG = Object.freeze({
-  version: '3.3.0',
+  version: '3.4.0',
   supabaseUrl: 'https://iancmvtbrokkvveedhcp.supabase.co',
   publishableKey: 'sb_publishable_H5oxKT9KKHsmBkYCEi67nw_8iCy3JXS',
   siteUrl: 'https://celestrick.pages.dev/',

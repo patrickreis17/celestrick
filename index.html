@@ -13,18 +13,22 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,600;12..96,700;12..96,800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css">
-  <script defer src="vendor/supabase.js"></script>
-  <script defer src="config.js"></script>
-  <script defer src="core.js"></script>
-  <script defer src="auth.js"></script>
-  <script defer src="tips.js"></script>
-  <script defer src="exports.js"></script>
-  <script defer src="avatars.js"></script>
-  <script defer src="app.js"></script>
+  <link rel="stylesheet" href="styles.css?v=3.4.0">
+  <script defer src="vendor/supabase.js?v=3.4.0"></script>
+  <script defer src="config.js?v=3.4.0"></script>
+  <script defer src="core.js?v=3.4.0"></script>
+  <script defer src="sync.js?v=3.4.0"></script>
+  <script defer src="auth.js?v=3.4.0"></script>
+  <script defer src="tips.js?v=3.4.0"></script>
+  <script defer src="exports.js?v=3.4.0"></script>
+  <script defer src="avatars.js?v=3.4.0"></script>
+  <script defer src="app.js?v=3.4.0"></script>
 </head>
 <body>
   <svg class="icon-defs" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs>
+    <symbol id="i-cloud-check" viewBox="0 0 24 24"><path d="M7 18H6a4 4 0 0 1-1-7.9A7 7 0 0 1 18 8a5 5 0 0 1 1 10h-1M9 17l3 3 5-6"/></symbol>
+    <symbol id="i-cloud-upload" viewBox="0 0 24 24"><path d="M6 18a4 4 0 0 1-1-7.9A7 7 0 0 1 18 8a5 5 0 0 1 1 10M12 21V12m-3 3 3-3 3 3"/></symbol>
+    <symbol id="i-cloud-off" viewBox="0 0 24 24"><path d="m3 3 18 18M8 8a6 6 0 0 1 10 0 5 5 0 0 1 3 8M5 10a4 4 0 0 0 1 8h11"/></symbol>
     <symbol id="i-home" viewBox="0 0 24 24"><path d="m3 10 9-7 9 7M5 9v11h14V9M9 20v-7h6v7"/></symbol>
     <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 10a9 9 0 1 1 2.4 8.1M3 4v6h6M12 7v5l3 2"/></symbol>
     <symbol id="i-calculator" viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="3"/><path d="M8 6h8M8 10h1m6 0h1M8 14h1m6 0h1M8 18h1m6 0h1"/></symbol>
@@ -120,7 +124,7 @@
         <div class="floating-chip"><span class="floating-icon"><svg class="icon"><use href="#i-bulb"/></svg></span><div><strong>Pequenas escolhas.</strong><span>Mais controle para economizar.</span></div></div>
       </div>
     </div>
-    <div class="landing-bottom"><span>Celestrick 3.3</span><span>Aplicativo independente de gestão de energia.</span><a href="https://www.celesc.com.br/" target="_blank" rel="noopener noreferrer">Serviços oficiais da Celesc <span aria-hidden="true">↗</span></a></div>
+    <div class="landing-bottom"><span>Celestrick 3.4</span><span>Aplicativo independente de gestão de energia.</span><a href="https://www.celesc.com.br/" target="_blank" rel="noopener noreferrer">Serviços oficiais da Celesc <span aria-hidden="true">↗</span></a></div>
   </section>
 
   <section id="authPanel" class="auth-panel" hidden aria-labelledby="authTitle">
@@ -152,19 +156,20 @@
         <button type="button" data-view="analytics" class="nav-item"><span class="nav-icon"><svg class="icon"><use href="#i-chart"/></svg></span><span class="nav-label">Análises</span></button>
         <button type="button" data-view="profile" class="nav-item"><span class="nav-icon"><svg class="icon"><use href="#i-user"/></svg></span><span class="nav-label">Perfil</span></button>
       </nav>
-      <div class="sidebar-bottom"><svg class="icon"><use href="#i-zap"/></svg><p>Pequenas leituras.<br><strong>Grandes escolhas.</strong></p><button id="sidebarLogout" type="button" class="button sidebar-logout" hidden><svg class="icon" aria-hidden="true"><use href="#i-logout"/></svg>Sair da conta</button><span>CELESTRICK · 3.3</span></div>
+      <div class="sidebar-bottom"><svg class="icon"><use href="#i-zap"/></svg><p>Pequenas leituras.<br><strong>Grandes escolhas.</strong></p><button id="sidebarLogout" type="button" class="button sidebar-logout" hidden><svg class="icon" aria-hidden="true"><use href="#i-logout"/></svg>Sair da conta</button><span>CELESTRICK · 3.4</span></div>
     </aside>
     <main id="appMain" class="app-main">
       <div class="page-header"><div><p class="eyebrow" id="pageSubtitle">SUA ENERGIA EM PERSPECTIVA</p><h1 id="pageHeading" tabindex="-1">Visão geral</h1></div><span id="accessBadge" class="badge neutral"></span></div>
       <div id="demoBanner" class="notice demo-notice" hidden><div><svg class="icon"><use href="#i-eye"/></svg><span><strong>Demonstração</strong> · dados fictícios</span></div><button type="button" class="link" data-auth="signup">Começar teste grátis <span aria-hidden="true">↗</span></button></div>
       <section id="trialBanner" class="trial-banner" aria-label="Seu período de teste" hidden></section>
+      <section id="syncNotice" class="sync-notice" aria-label="Sincronização do histórico" role="status" aria-live="polite" hidden></section>
       <div id="offlineBanner" class="notice warning-box" role="status" hidden>Você está sem internet. Reconecte para verificar sua conta.</div>
       <div id="accessNotice" class="notice warning-box" role="status" hidden></div>
       <div id="viewRoot" class="view-root"></div>
       <footer id="accountFooter" class="account-footer" hidden>
         <div class="footer-user"><span class="footer-avatar"><svg class="icon"><use href="#i-user"/></svg></span><div><strong id="footerName"></strong><span id="footerEmail"></span></div></div>
         <div class="footer-actions"><span id="footerPlan" class="text-small muted"></span><button id="logoutBtn" class="button ghost small" type="button"><svg class="icon"><use href="#i-logout"/></svg>Sair</button><button id="backToLanding" class="button ghost small" type="button" hidden>Encerrar demonstração</button></div>
-        <div class="footer-meta"><span>Celestrick 3.3 · Sua energia. Seu controle.</span><span>Aplicativo independente, sem vínculo institucional com a Celesc.</span></div>
+        <div class="footer-meta"><span>Celestrick 3.4 · Sua energia. Seu controle.</span><span>Aplicativo independente, sem vínculo institucional com a Celesc.</span></div>
       </footer>
     </main>
   </div>
@@ -183,10 +188,17 @@
       <li><svg class="icon" aria-hidden="true"><use href="#i-share"/></svg>Resumo pronto para compartilhar.</li>
     </ul>
     <button id="demoOfferSignup" type="button" data-auth="signup" class="button primary full-width">Começar teste grátis<svg class="icon" aria-hidden="true"><use href="#i-arrow-right"/></svg></button>
-    <p class="demo-offer-terms">3 dias para experimentar após confirmar seu e-mail. Sem cartão de crédito.</p>
+    <p class="demo-offer-terms">1 dia para experimentar após confirmar seu e-mail. Sem cartão de crédito.</p>
     <button id="demoOfferLater" class="link demo-offer-later" type="button">Continuar na demonstração</button>
   </dialog>
-  <div id="updateNotice" class="update-notice" role="status" hidden><span><strong>Uma nova versão está pronta.</strong><small>Atualize para receber as melhorias.</small></span><button id="applyUpdate" class="button primary small" type="button">Atualizar</button><button id="dismissUpdate" class="icon-button" type="button" aria-label="Fechar aviso de atualização"><svg class="icon"><use href="#i-close"/></svg></button></div>
+  <dialog id="updateDialog" class="update-dialog" aria-labelledby="updateTitle" aria-describedby="updateDescription">
+    <div class="update-hero"><img src="assets/avatars/volt.webp" width="96" height="96" alt=""><span class="eyebrow">SEMPRE EVOLUINDO COM VOCÊ</span><h2 id="updateTitle">Tem novidade no Celestrick.</h2><p id="updateDescription">Uma nova versão está pronta. Atualize quando for melhor para você.</p></div>
+    <div class="update-preservation"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg><div><strong>Continue de onde parou</strong><p>O histórico e a fila de sincronização ficam salvos neste aparelho. O teste grátis e o PRO continuam com as datas da sua conta.</p></div></div>
+    <p id="updatePending" class="hint"></p>
+    <p id="updateFeedback" class="error-text" role="alert"></p>
+    <div class="update-dialog-actions"><button id="confirmUpdate" type="button" class="button primary">Atualizar agora<svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg></button><button id="laterUpdate" type="button" class="button secondary">Agora não</button></div>
+  </dialog>
+  <div id="updateNotice" class="update-notice" role="status" hidden><span><strong>Uma nova versão está pronta.</strong><small>Atualize para receber as melhorias.</small></span><button id="applyUpdate" class="button primary small" type="button">Ver atualização</button><button id="dismissUpdate" class="icon-button" type="button" aria-label="Fechar aviso de atualização"><svg class="icon"><use href="#i-close"/></svg></button></div>
   <noscript><div class="notice">Ative o JavaScript no navegador para usar o Celestrick.</div></noscript>
 </body>
 </html>

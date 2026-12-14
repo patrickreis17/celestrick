@@ -1,4 +1,4 @@
-/* Celestrick 3.3 — autenticação. Contém somente configurações públicas. */
+/* Celestrick 3.4 — autenticação e acesso local temporário. Contém somente configurações públicas. */
 (function (global) {
   'use strict';
 
@@ -33,13 +33,127 @@
   let observedUserId = null;
   let avatarUpdateEpoch = 0;
   const listeners = [];
-  let state = { user: null, profile: null, access: 'sem_acesso', phase: 'loading', error: null };
+  // A cópia local autoriza apenas ferramentas locais. Nunca é usada nas regras
+  // do Supabase nem para conceder PRO. Revogações remotas só chegam online.
+  const OFFLINE_MAX_MS = 7 * 24 * 60 * 60 * 1000;
+  const CLOCK_TOLERANCE_MS = 2 * 60 * 1000;
+  let authStorageKey = '';
+  let permitStorageKey = '';
+  let offlineTimer = null;
+  let state = { user: null, profile: null, access: 'sem_acesso', phase: 'loading', error: null, offline: false, canSync: false, offlineUntil: null };
+
+  function storageRead(key) {
+    try { return JSON.parse(global.localStorage.getItem(key) || 'null'); }
+    catch (_) { return null; }
+  }
+
+  function clearOfflinePermit() {
+    try { if (permitStorageKey) global.localStorage.removeItem(permitStorageKey); }
+    catch (_) { /* Armazenamento indisponível: nenhuma permissão será gravada. */ }
+  }
+
+  // Só extraímos a identidade da sessão para compará-la com a última consulta
+  // válida. Decodificar este JWT não valida assinatura nem concede acesso.
+  function sessionIdentity(session) {
+    try {
+      const token = session?.access_token;
+      if (typeof token !== 'string' || token.length > 32768) return null;
+      const encoded = token.split('.')[1];
+      if (!encoded || !/^[A-Za-z0-9_-]+$/.test(encoded)) return null;
+      const padded = encoded.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(encoded.length / 4) * 4, '=');
+      const claims = JSON.parse(global.atob(padded));
+      if (!session.user?.id || claims.sub !== session.user.id || typeof claims.session_id !== 'string' || !/^[a-f0-9-]{36}$/i.test(claims.session_id)) return null;
+      return { uid: session.user.id, sessionId: claims.session_id };
+    } catch (_) { return null; }
+  }
+
+  function storedSession() {
+    return authStorageKey ? storageRead(authStorageKey) : null;
+  }
+
+  function safeUser(user) {
+    return {
+      id: user.id,
+      email: typeof user.email === 'string' ? user.email : '',
+      email_confirmed_at: user.email_confirmed_at,
+      user_metadata: {
+        nome: String(user.user_metadata?.nome || '').slice(0, 60),
+        celestrick_avatar: ALLOWED_AVATARS.has(user.user_metadata?.celestrick_avatar) ? user.user_metadata.celestrick_avatar : 'initial'
+      }
+    };
+  }
+
+  function persistOfflinePermit(session, user, profile, access) {
+    const identity = sessionIdentity(session);
+    const stored = sessionIdentity(storedSession());
+    const now = Date.now();
+    let deadline = NaN;
+    if (access === 'teste') deadline = Date.parse(profile?.teste_fim);
+    if (access === 'pro' && profile?.plano === 'pro') deadline = profile.cortesia === true ? now + OFFLINE_MAX_MS : Date.parse(profile.pro_ate);
+    if (!identity || !stored || identity.uid !== user.id || stored.uid !== user.id || identity.sessionId !== stored.sessionId || profile?.id !== user.id || !user.email_confirmed_at || !Number.isFinite(deadline) || deadline <= now) {
+      clearOfflinePermit();
+      return;
+    }
+    const permit = { schema: 1, uid: user.id, sessionId: identity.sessionId, verifiedAt: now, lastSeenAt: now, validUntil: Math.min(now + OFFLINE_MAX_MS, deadline), access, user: safeUser(user), profile: { ...profile } };
+    try { global.localStorage.setItem(permitStorageKey, JSON.stringify(permit)); }
+    catch (_) { clearOfflinePermit(); }
+  }
+
+  function updateCachedIdentity() {
+    const permit = storageRead(permitStorageKey);
+    if (!permit || permit.uid !== state.user?.id || permit.profile?.id !== state.profile?.id) return;
+    permit.user = safeUser(state.user);
+    // Nome/avatar são cosméticos: nunca renovam o prazo ou o plano da permissão.
+    permit.profile.nome = state.profile.nome;
+    try { global.localStorage.setItem(permitStorageKey, JSON.stringify(permit)); } catch (_) {}
+  }
+
+  function useOfflinePermit(expectedUserId) {
+    if (recoveryPending || linkErrorPending) return false;
+    const session = storedSession();
+    const identity = sessionIdentity(session);
+    const permit = storageRead(permitStorageKey);
+    if (!identity || !permit) return false;
+    if (permit.schema !== 1 || permit.uid !== identity.uid || permit.sessionId !== identity.sessionId || (expectedUserId && expectedUserId !== identity.uid) || permit.user?.id !== identity.uid || permit.profile?.id !== identity.uid || !permit.user.email_confirmed_at) {
+      clearOfflinePermit();
+      return false;
+    }
+    if (!['pro', 'teste'].includes(permit.access) || ![permit.verifiedAt, permit.lastSeenAt, permit.validUntil].every(Number.isFinite) || permit.validUntil > permit.verifiedAt + OFFLINE_MAX_MS || permit.lastSeenAt < permit.verifiedAt) {
+      clearOfflinePermit();
+      return false;
+    }
+    const now = Date.now();
+    const clockOK = now + CLOCK_TOLERANCE_MS >= Math.max(permit.verifiedAt, permit.lastSeenAt);
+    const originalExpiry = permit.access === 'teste' ? Date.parse(permit.profile.teste_fim) : permit.profile.cortesia === true ? permit.validUntil : Date.parse(permit.profile.pro_ate);
+    const valid = clockOK && now < permit.validUntil && Number.isFinite(originalExpiry) && now < originalExpiry;
+    const expires = Math.min(permit.validUntil, originalExpiry);
+    if (now - permit.lastSeenAt >= 60000) {
+      permit.lastSeenAt = now;
+      try { global.localStorage.setItem(permitStorageKey, JSON.stringify(permit)); } catch (_) {}
+    }
+    observedUserId = identity.uid;
+    notify({ user: permit.user, profile: permit.profile, access: valid ? permit.access : 'sem_acesso', phase: 'authenticated', offline: true, canSync: false, offlineUntil: Number.isFinite(expires) ? expires : null, error: valid ? null : clockOK ? 'Conecte-se à internet para confirmar seu acesso. Seus registros locais continuam disponíveis.' : 'O relógio do aparelho mudou. Ajuste a data e conecte-se para confirmar seu acesso.' });
+    return true;
+  }
+
+  function connectivityError(error) {
+    if (Number(error?.status) === 401 || Number(error?.status) === 403) return false;
+    if (/invalid|expired|revoked|not_found|not_confirmed|already_used/.test(String(error?.code || ''))) return false;
+    const name = String(error?.name || '');
+    const message = String(error?.message || error || '').toLowerCase();
+    return name === 'AuthRetryableFetchError' || /network|fetch|timeout|timed out|failed to load|connection|offline|load failed/.test(message);
+  }
+
+  function authDenied(error) {
+    return [401, 403].includes(Number(error?.status)) || /session|refresh_token|invalid_jwt|bad_jwt|email_not_confirmed|user_not_found|not_authenticated/.test(String(error?.code || ''));
+  }
 
   const el = id => document.getElementById(id);
   const snapshot = () => ({ ...state, user: state.user ? { ...state.user, user_metadata: { ...(state.user.user_metadata || {}) } } : null, profile: state.profile ? { ...state.profile } : null });
 
   function notify(patch) {
     if (destroyed) return;
+    if ((patch.phase && patch.phase !== 'authenticated') || patch.user === null) patch = { offline: false, canSync: false, offlineUntil: null, ...patch };
     state = { ...state, ...patch };
     try { observer(snapshot()); } catch (error) { console.error('Não foi possível atualizar a interface da conta.', error); }
   }
@@ -224,7 +338,7 @@
     if (landing) landing.hidden = true;
     const titles = {
       login: ['Bom ter você por aqui.', 'Entre para continuar cuidando da sua energia.'],
-      signup: ['Comece a cuidar da sua energia.', 'Experimente grátis por 3 dias, a partir da confirmação do seu e-mail. Sem cartão de crédito e sem cobrança automática.'],
+      signup: ['Comece a cuidar da sua energia.', 'Experimente grátis por 1 dia, a partir da confirmação do seu e-mail. Sem cartão de crédito e sem cobrança automática.'],
       forgot: ['Vamos recuperar seu acesso?', 'Digite seu e-mail, conclua a verificação e clique em “Enviar link de recuperação”.'],
       recovery: ['Crie sua nova senha.', 'Escolha uma senha com pelo menos 8 caracteres e confirme abaixo.']
     };
@@ -280,12 +394,19 @@
     const current = () => !destroyed && epoch === refreshEpoch;
     let requestedUserId = null;
     let validatedUser = null;
+    let session = null;
     try {
+      if (global.navigator.onLine === false && !recoveryPending) {
+        if (useOfflinePermit()) return snapshot();
+        notify({ user: null, profile: null, access: 'sem_acesso', phase: 'anonymous', error: 'Entre uma vez com internet para preparar o acesso neste aparelho.' });
+        return snapshot();
+      }
       const sessionResult = await timeout(client.auth.getSession());
       if (!current()) return snapshot();
       if (sessionResult.error) throw sessionResult.error;
-      const session = sessionResult.data && sessionResult.data.session;
+      session = sessionResult.data && sessionResult.data.session;
       if (!session) {
+        clearOfflinePermit();
         observedUserId = null;
         if (recoveryPending) {
           recoveryPending = false;
@@ -298,13 +419,16 @@
       }
       requestedUserId = session.user.id;
       observedUserId = requestedUserId;
+      const permit = storageRead(permitStorageKey);
+      const identity = sessionIdentity(session);
+      if (permit && (permit.uid !== requestedUserId || (identity && permit.sessionId !== identity.sessionId))) clearOfflinePermit();
       // Não conserve o perfil da conta A enquanto a sessão da conta B é verificada.
       if (state.user && state.user.id !== requestedUserId) {
         notify({ user: null, profile: null, access: 'sem_acesso', phase: 'loading', error: null });
       }
       const userResult = await timeout(client.auth.getUser());
       if (!current()) return snapshot();
-      if (userResult.error || !userResult.data.user) throw userResult.error || new Error('session expired');
+      if (userResult.error || !userResult.data.user) throw userResult.error || { code: 'session_not_found' };
       const user = userResult.data.user;
       // O SDK pode receber uma nova sessão de outra aba durante getUser().
       if (user.id !== requestedUserId) return refreshAccess();
@@ -321,11 +445,15 @@
       if (!current()) return snapshot();
       if (accessResult.error) throw accessResult.error;
       if (profileResult.error) throw profileResult.error;
+      if (profileResult.data?.id !== user.id) throw new Error('Perfil incompatível com a sessão.');
       const access = ALLOWED_ACCESS.has(accessResult.data) ? accessResult.data : 'sem_acesso';
-      notify({ user, profile: profileResult.data, access, phase: 'authenticated', error: null });
+      persistOfflinePermit(session, user, profileResult.data, access);
+      notify({ user, profile: profileResult.data, access, phase: 'authenticated', offline: false, canSync: Boolean(user.email_confirmed_at) && ['pro', 'teste', 'expirado'].includes(access), offlineUntil: null, error: null });
       return snapshot();
     } catch (error) {
       if (current()) {
+        if (authDenied(error)) clearOfflinePermit();
+        if (connectivityError(error) && useOfflinePermit(requestedUserId)) return snapshot();
         const sameAccount = !requestedUserId || state.user?.id === requestedUserId;
         notify({
           user: validatedUser || (sameAccount ? state.user : null),
@@ -427,16 +555,36 @@
   }
 
   async function signOut() {
+    const userId = state.user?.id || observedUserId;
+    const identity = sessionIdentity(storedSession());
     refreshEpoch++;
     avatarUpdateEpoch++;
     formEpoch++;
     recoveryPending = false;
     linkErrorPending = false;
     clearTimeout(authEventTimer);
+    clearOfflinePermit();
+    let logoutError = null;
     if (client) {
-      const { error } = await timeout(client.auth.signOut({ scope: 'local' }));
-      if (error) throw new Error(translateError(error));
+      try {
+        const { error } = await timeout(client.auth.signOut({ scope: 'local' }), 6000);
+        logoutError = error;
+      } catch (error) { logoutError = error; }
     }
+    const remaining = sessionIdentity(storedSession());
+    // Não apague uma sessão nova que entrou em outra aba durante esta saída.
+    if (remaining && identity && (remaining.uid !== identity.uid || remaining.sessionId !== identity.sessionId)) return snapshot();
+    if (state.user && userId && state.user.id !== userId) return snapshot();
+    if (logoutError && (connectivityError(logoutError) || global.navigator.onLine === false)) {
+      // storageKey é uma opção pública do SDK. Esta limpeza local é usada só se
+      // a revogação sem internet/timeout não terminou. Não toca no histórico.
+      try {
+        global.localStorage.removeItem(authStorageKey);
+        global.localStorage.removeItem(authStorageKey + '-user');
+        global.localStorage.removeItem(authStorageKey + '-code-verifier');
+      } catch (_) { throw new Error('Não foi possível encerrar a sessão neste aparelho. Confira as permissões do navegador.'); }
+    } else if (logoutError && remaining) throw new Error(translateError(logoutError));
+    observedUserId = null;
     clearAuthURL();
     setBusy(false);
     notify({ user: null, profile: null, access: 'sem_acesso', phase: 'anonymous', error: null });
@@ -447,11 +595,12 @@
     const name = String(value || '').trim();
     if (name.length < 2 || name.length > 60) throw new Error('Digite seu nome com 2 a 60 caracteres.');
     if (!client || !state.user) throw new Error('Entre na sua conta para alterar o nome.');
+    if (state.offline || global.navigator.onLine === false) throw new Error('Conecte-se à internet para alterar o nome da conta.');
     const userId = state.user.id;
     const epoch = refreshEpoch;
     const { data, error } = await timeout(client.from('profiles').update({ nome: name }).eq('id', userId).select(PROFILE_FIELDS).single());
     if (error) throw new Error(translateError(error));
-    if (!destroyed && epoch === refreshEpoch && state.user?.id === userId) notify({ profile: data });
+    if (!destroyed && epoch === refreshEpoch && state.user?.id === userId) { notify({ profile: data }); updateCachedIdentity(); }
     return data;
   }
 
@@ -459,6 +608,7 @@
     const avatar = typeof value === 'string' ? value : '';
     if (!ALLOWED_AVATARS.has(avatar)) throw new Error('Escolha a inicial ou um dos personagens do Celestrick.');
     if (!client || !state.user || state.phase !== 'authenticated' || recoveryPending) throw new Error('Entre na sua conta para escolher seu avatar.');
+    if (state.offline || global.navigator.onLine === false) throw new Error('Conecte-se à internet para salvar seu avatar.');
     const userId = state.user.id;
     const epoch = refreshEpoch;
     const updateEpoch = ++avatarUpdateEpoch;
@@ -469,6 +619,7 @@
     if (error) throw new Error(translateError(error));
     if (!data?.user || data.user.id !== userId) throw new Error('Não foi possível confirmar o avatar. Entre novamente e tente outra vez.');
     notify({ user: data.user });
+    updateCachedIdentity();
     return snapshot().user;
   }
 
@@ -506,12 +657,35 @@
       notify({ user: null, profile: null, access: 'sem_acesso', phase: 'error', error: 'Não foi possível carregar a conexão da sua conta. Confira a internet e recarregue a página.' });
       return snapshot();
     }
+    // Mantém exatamente a chave padrão usada na 3.3, sem desconectar contas.
+    authStorageKey = 'sb-' + new URL(configuration.supabaseUrl).hostname.split('.')[0] + '-auth-token';
+    permitStorageKey = 'celestrick.offline-access:' + new URL(configuration.supabaseUrl).hostname;
     client = global.supabase.createClient(configuration.supabaseUrl, configuration.publishableKey, {
-      auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: 'implicit' }
+      auth: { storageKey: authStorageKey, persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: 'implicit' },
+      global: { fetch: (...args) => global.navigator.onLine === false ? Promise.reject(new TypeError('Network offline')) : global.fetch(...args) }
     });
+    bind(global, 'online', () => refreshAccess());
+    bind(global, 'offline', () => refreshAccess());
+    bind(global, 'storage', event => {
+      if (event.key !== authStorageKey && event.key !== permitStorageKey && event.key !== null) return;
+      const identity = sessionIdentity(storedSession());
+      if (!identity || (state.user && identity.uid !== state.user.id)) {
+        refreshEpoch++;
+        avatarUpdateEpoch++;
+        notify({ user: null, profile: null, access: 'sem_acesso', phase: 'loading', error: null });
+      }
+      clearTimeout(authEventTimer);
+      authEventTimer = setTimeout(() => refreshAccess(), 0);
+    });
+    offlineTimer = setInterval(() => {
+      if (state.offline) {
+        if (!useOfflinePermit(state.user?.id)) notify({ user: null, profile: null, access: 'sem_acesso', phase: 'anonymous', error: null });
+      }
+    }, 30000);
     const { data } = client.auth.onAuthStateChange((event, session) => {
       if (destroyed) return;
       if (event === 'SIGNED_OUT') {
+        clearOfflinePermit();
         refreshEpoch++;
         avatarUpdateEpoch++;
         observedUserId = null;
@@ -520,6 +694,7 @@
         return;
       }
       if (event === 'PASSWORD_RECOVERY') {
+        clearOfflinePermit();
         recoveryPending = true;
         linkErrorPending = false;
         refreshEpoch++;
@@ -531,7 +706,16 @@
       }
       if (linkErrorPending) return;
       if (['INITIAL_SESSION', 'SIGNED_IN', 'TOKEN_REFRESHED', 'USER_UPDATED'].includes(event)) {
+        // Em falha de rede, INITIAL_SESSION pode vir sem sessão, enquanto o
+        // armazenamento do SDK preserva uma sessão expirada para renovar.
+        if (event === 'INITIAL_SESSION' && !session && storedSession()) {
+          if (global.navigator.onLine === false && useOfflinePermit()) return;
+          clearTimeout(authEventTimer);
+          authEventTimer = setTimeout(() => refreshAccess(), 0);
+          return;
+        }
         const nextUserId = session?.user?.id || null;
+        if (observedUserId && observedUserId !== nextUserId) clearOfflinePermit();
         if (observedUserId !== nextUserId) {
           observedUserId = nextUserId;
           refreshEpoch++;
@@ -568,6 +752,7 @@
     clearTimeout(captchaLoadTimer);
     clearTimeout(captchaPollTimer);
     clearTimeout(authEventTimer);
+    clearInterval(offlineTimer);
     if (listener) listener.unsubscribe();
     listeners.splice(0).forEach(remove => remove());
     if (captchaWidget !== null && global.hcaptcha) { try { global.hcaptcha.remove(captchaWidget); } catch (_) {} }
