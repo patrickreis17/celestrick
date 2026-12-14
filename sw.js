@@ -1,16 +1,14 @@
-
-/* Celestrick 3.4.1
- * Revisao de estabilidade do Service Worker.
- * Navegacao online com prioridade para a rede.
- * Cache offline para arquivos estaticos.
- * APIs, sessoes e pagamentos nao sao armazenados.
+/* Celestrick 3.4.2
+ * Atualizacao de estabilidade.
+ * Prioridade para arquivos atualizados.
+ * Suporte offline preservado.
  */
 
 'use strict';
 
-const VERSION = '3.4.1';
+const VERSION = '3.4.2';
 const ASSET_VERSION = '3.4.0';
-const CACHE = 'celestrick-v341';
+const CACHE = 'celestrick-v342';
 
 const BASE = new URL(self.registration.scope);
 const INDEX = new URL('index.html', BASE).href;
@@ -30,7 +28,6 @@ const VERSIONED = [
 
 const FILES = [
   './',
-  'index.html',
   ...VERSIONED.map(
     file => file + '?v=' + ASSET_VERSION
   ),
@@ -59,8 +56,6 @@ const cacheNumber = name =>
 
 self.addEventListener('install', event => {
   event.waitUntil((async () => {
-    const existed = (await caches.keys()).includes(CACHE);
-
     try {
       const cache = await caches.open(CACHE);
 
@@ -72,11 +67,10 @@ self.addEventListener('install', event => {
         )
       );
 
-    } catch (error) {
-      if (!existed) {
-        await caches.delete(CACHE);
-      }
+      await self.skipWaiting();
 
+    } catch (error) {
+      await caches.delete(CACHE);
       throw error;
     }
   })());
@@ -178,8 +172,7 @@ self.addEventListener('fetch', event => {
       url.pathname === new URL(INDEX).pathname
     );
 
-  // Navegacao: prioridade para a rede.
-  // Preserva os parametros de login e pagamento.
+  // Navegacao sempre atualizada quando online.
   if (isNavigation) {
     event.respondWith((async () => {
       try {
@@ -192,17 +185,25 @@ self.addEventListener('fetch', event => {
         }
 
       } catch (_) {
-        // Sem rede: utiliza a versao offline.
+        // Sem conexao.
       }
 
       try {
-        const cached =
-          await findCached(INDEX) ||
-          await findCached(BASE.href);
+        const cached = await findCached(BASE.href);
 
         if (cached) {
-          return cached;
+          return new Response(
+            await cached.arrayBuffer(),
+            {
+              status: 200,
+              headers: {
+                'Content-Type':
+                  'text/html; charset=utf-8'
+              }
+            }
+          );
         }
+
       } catch (_) {
         // Cache indisponivel.
       }
@@ -225,21 +226,48 @@ self.addEventListener('fetch', event => {
       ? request
       : expected;
 
+  // Prioriza arquivos atualizados da rede.
   event.respondWith((async () => {
+    try {
+      const response = await fetch(request, {
+        cache: 'no-store'
+      });
+
+      if (response.ok) {
+        try {
+          const cache = await caches.open(CACHE);
+
+          await cache.put(
+            cacheKey,
+            response.clone()
+          );
+
+        } catch (_) {
+          // Falha no cache nao impede o uso.
+        }
+
+        return response;
+      }
+
+      if (response.status < 500) {
+        return response;
+      }
+
+    } catch (_) {
+      // Sem rede: utiliza o cache offline.
+    }
+
     try {
       const cached = await findCached(cacheKey);
 
       if (cached) {
         return cached;
       }
+
     } catch (_) {
-      // Se o cache falhar, tenta a rede.
+      // Cache indisponivel.
     }
 
-    try {
-      return await fetch(request);
-    } catch (_) {
-      return offlineResponse();
-    }
+    return offlineResponse();
   })());
 });
