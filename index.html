@@ -13,16 +13,18 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,600;12..96,700;12..96,800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=3.4.0">
-  <script defer src="vendor/supabase.js?v=3.4.0"></script>
-  <script defer src="config.js?v=3.4.0"></script>
-  <script defer src="core.js?v=3.4.0"></script>
-  <script defer src="sync.js?v=3.4.0"></script>
-  <script defer src="auth.js?v=3.4.0"></script>
-  <script defer src="tips.js?v=3.4.0"></script>
-  <script defer src="exports.js?v=3.4.0"></script>
-  <script defer src="avatars.js?v=3.4.0"></script>
-  <script defer src="app.js?v=3.4.0"></script>
+  <link rel="stylesheet" href="styles.css?v=3.5.0">
+  <script defer src="vendor/supabase.js?v=3.5.0"></script>
+  <script defer src="config.js?v=3.5.0"></script>
+  <script defer src="core.js?v=3.5.0"></script>
+  <script defer src="sync.js?v=3.5.0"></script>
+  <script defer src="auth.js?v=3.5.0"></script>
+  <script defer src="tips.js?v=3.5.0"></script>
+  <script defer src="exports.js?v=3.5.0"></script>
+  <script defer src="avatars.js?v=3.5.0"></script>
+  <script defer src="bill-import.js?v=3.5.0"></script>
+  <script defer src="reminders.js?v=3.5.0"></script>
+  <script defer src="app.js?v=3.5.0"></script>
 </head>
 <body>
   <svg class="icon-defs" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs>
@@ -96,12 +98,16 @@
     <div class="header-actions">
       <span id="connectionStatus" class="connection-status"><span class="status-dot"></span>Verificando conexão</span>
       <button id="installApp" class="button ghost small" type="button" hidden><svg class="icon"><use href="#i-download"/></svg>Instalar</button>
-      <button id="headerLogin" class="button header-login" type="button" data-auth="login"><svg class="icon" aria-hidden="true"><use href="#i-login"/></svg><span>Entrar</span></button>
+      <button id="headerLogin" hidden class="button header-login" type="button" data-auth="login"><svg class="icon" aria-hidden="true"><use href="#i-login"/></svg><span>Entrar</span></button>
       <button id="themeToggle" class="theme-toggle" type="button" aria-label="Acender luz"><svg class="icon"><use href="#i-sun"/></svg><span>Acender luz</span></button>
     </div>
   </header>
 
-  <section id="landing" class="landing" aria-label="Conheça o Celestrick">
+  <section id="bootScreen" class="gate-shell" role="status" aria-live="polite">
+    <div class="gate-card boot-card"><img src="icon-192.webp" width="64" height="64" alt=""><h1>Celestrick</h1><span class="boot-spinner" aria-hidden="true"></span><p>Preparando seu acesso com segurança…</p><p class="hint">Só um instante. Estamos verificando sua sessão.</p></div>
+  </section>
+  <section id="accessGate" class="gate-shell" aria-labelledby="gateHeading" hidden><div class="gate-card" id="gateContent"></div></section>
+  <section id="landing" class="landing" hidden aria-label="Conheça o Celestrick">
     <div class="landing-grid">
       <div class="landing-copy">
         <span class="chip"><span class="status-dot amber"></span>MENOS CONTAS. MAIS CLAREZA.</span>
@@ -124,7 +130,7 @@
         <div class="floating-chip"><span class="floating-icon"><svg class="icon"><use href="#i-bulb"/></svg></span><div><strong>Pequenas escolhas.</strong><span>Mais controle para economizar.</span></div></div>
       </div>
     </div>
-    <div class="landing-bottom"><span>Celestrick 3.4</span><span>Aplicativo independente de gestão de energia.</span><a href="https://www.celesc.com.br/" target="_blank" rel="noopener noreferrer">Serviços oficiais da Celesc <span aria-hidden="true">↗</span></a></div>
+    <div class="landing-bottom"><span>Celestrick 3.5</span><span>Aplicativo independente de gestão de energia.</span><a href="https://www.celesc.com.br/" target="_blank" rel="noopener noreferrer">Serviços oficiais da Celesc <span aria-hidden="true">↗</span></a></div>
   </section>
 
   <section id="authPanel" class="auth-panel" hidden aria-labelledby="authTitle">
@@ -156,11 +162,12 @@
         <button type="button" data-view="analytics" class="nav-item"><span class="nav-icon"><svg class="icon"><use href="#i-chart"/></svg></span><span class="nav-label">Análises</span></button>
         <button type="button" data-view="profile" class="nav-item"><span class="nav-icon"><svg class="icon"><use href="#i-user"/></svg></span><span class="nav-label">Perfil</span></button>
       </nav>
-      <div class="sidebar-bottom"><svg class="icon"><use href="#i-zap"/></svg><p>Pequenas leituras.<br><strong>Grandes escolhas.</strong></p><button id="sidebarLogout" type="button" class="button sidebar-logout" hidden><svg class="icon" aria-hidden="true"><use href="#i-logout"/></svg>Sair da conta</button><span>CELESTRICK · 3.4</span></div>
+      <div class="sidebar-bottom"><svg class="icon"><use href="#i-zap"/></svg><p>Pequenas leituras.<br><strong>Grandes escolhas.</strong></p><button id="sidebarLogout" type="button" class="button sidebar-logout" hidden><svg class="icon" aria-hidden="true"><use href="#i-logout"/></svg>Sair da conta</button><span>CELESTRICK · 3.5</span></div>
     </aside>
     <main id="appMain" class="app-main">
       <div class="page-header"><div><p class="eyebrow" id="pageSubtitle">SUA ENERGIA EM PERSPECTIVA</p><h1 id="pageHeading" tabindex="-1">Visão geral</h1></div><span id="accessBadge" class="badge neutral"></span></div>
       <div id="demoBanner" class="notice demo-notice" hidden><div><svg class="icon"><use href="#i-eye"/></svg><span><strong>Demonstração</strong> · dados fictícios</span></div><button type="button" class="link" data-auth="signup">Começar teste grátis <span aria-hidden="true">↗</span></button></div>
+      <section id="pendingBanner" class="pending-banner" role="status" hidden></section>
       <section id="trialBanner" class="trial-banner" aria-label="Seu período de teste" hidden></section>
       <section id="syncNotice" class="sync-notice" aria-label="Sincronização do histórico" role="status" aria-live="polite" hidden></section>
       <div id="offlineBanner" class="notice warning-box" role="status" hidden>Você está sem internet. Reconecte para verificar sua conta.</div>
@@ -169,11 +176,18 @@
       <footer id="accountFooter" class="account-footer" hidden>
         <div class="footer-user"><span class="footer-avatar"><svg class="icon"><use href="#i-user"/></svg></span><div><strong id="footerName"></strong><span id="footerEmail"></span></div></div>
         <div class="footer-actions"><span id="footerPlan" class="text-small muted"></span><button id="logoutBtn" class="button ghost small" type="button"><svg class="icon"><use href="#i-logout"/></svg>Sair</button><button id="backToLanding" class="button ghost small" type="button" hidden>Encerrar demonstração</button></div>
-        <div class="footer-meta"><span>Celestrick 3.4 · Sua energia. Seu controle.</span><span>Aplicativo independente, sem vínculo institucional com a Celesc.</span></div>
+        <div class="footer-meta"><span>Celestrick 3.5 · Sua energia. Seu controle.</span><span>Aplicativo independente, sem vínculo institucional com a Celesc.</span></div>
       </footer>
     </main>
   </div>
 
+  <input type="file" id="pdfInput" accept="application/pdf,.pdf" hidden>
+  <input type="file" id="sharePdfInput" accept="application/pdf,.pdf" hidden>
+  <dialog id="pdfDialog" class="pdf-dialog" aria-labelledby="pdfTitle">
+    <div class="card-head"><h2 id="pdfTitle">Importar fatura</h2><button class="icon-button" type="button" id="pdfClose" aria-label="Fechar"><svg class="icon"><use href="#i-close"/></svg></button></div>
+    <p id="pdfStatus" role="status">Preparando leitura…</p>
+    <form id="pdfReview" hidden><div id="pdfFields" class="form-grid"></div><p class="hint">O PDF não sai deste aparelho. Confira os valores na fatura; a leitura do medidor individual deve ser inserida por você. Campos em branco não alteram seu rascunho.</p><button id="pdfApply" class="button primary full-width" type="submit">Usar valores conferidos</button></form>
+  </dialog>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <dialog id="confirmDialog" class="confirm-dialog" aria-labelledby="dialogTitle" aria-describedby="dialogText"><div id="dialogIcon" class="dialog-icon"><svg class="icon"><use href="#i-info"/></svg></div><h2 id="dialogTitle">Confirmar ação</h2><p id="dialogText"></p><div class="dialog-actions"><button id="dialogCancel" type="button" class="button secondary">Cancelar</button><button id="dialogConfirm" type="button" class="button primary">Confirmar</button></div></dialog>
   <dialog id="demoOfferDialog" class="demo-offer-dialog" aria-labelledby="demoOfferTitle" aria-describedby="demoOfferDescription">

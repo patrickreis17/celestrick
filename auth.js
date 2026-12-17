@@ -29,6 +29,8 @@
   let captchaLoadTimer = null;
   let captchaPollTimer = null;
   let authEventTimer = null;
+  let lastVerifiedAt = 0;
+  let refreshInProgress = 0;
   let captchaUIEpoch = 0;
   let observedUserId = null;
   let avatarUpdateEpoch = 0;
@@ -391,6 +393,7 @@
   async function refreshAccess() {
     if (destroyed || !client || linkErrorPending) return snapshot();
     const epoch = ++refreshEpoch;
+    refreshInProgress = epoch;
     const current = () => !destroyed && epoch === refreshEpoch;
     let requestedUserId = null;
     let validatedUser = null;
@@ -426,7 +429,13 @@
       if (state.user && state.user.id !== requestedUserId) {
         notify({ user: null, profile: null, access: 'sem_acesso', phase: 'loading', error: null });
       }
-      const userResult = await timeout(client.auth.getUser());
+      // As três verificações independentes usam a sessão do SDK em paralelo.
+      // Nenhum dado fica visível até a identidade e as permissões concordarem.
+      const accountChecks = recoveryPending ? Promise.resolve(null) : Promise.all([
+        client.rpc('verificar_acesso'),
+        client.from('profiles').select(PROFILE_FIELDS).eq('id', requestedUserId).single()
+      ]);
+      const [userResult, accountResults] = await timeout(Promise.all([client.auth.getUser(), accountChecks]));
       if (!current()) return snapshot();
       if (userResult.error || !userResult.data.user) throw userResult.error || { code: 'session_not_found' };
       const user = userResult.data.user;
@@ -438,16 +447,15 @@
         if (mode !== 'recovery' || (el('authPanel') && el('authPanel').hidden)) open('recovery');
         return snapshot();
       }
-      const [accessResult, profileResult] = await timeout(Promise.all([
-        client.rpc('verificar_acesso'),
-        client.from('profiles').select(PROFILE_FIELDS).eq('id', user.id).single()
-      ]));
+      if (!accountResults) return refreshAccess();
+      const [accessResult, profileResult] = accountResults;
       if (!current()) return snapshot();
       if (accessResult.error) throw accessResult.error;
       if (profileResult.error) throw profileResult.error;
       if (profileResult.data?.id !== user.id) throw new Error('Perfil incompatível com a sessão.');
       const access = ALLOWED_ACCESS.has(accessResult.data) ? accessResult.data : 'sem_acesso';
       persistOfflinePermit(session, user, profileResult.data, access);
+      lastVerifiedAt = Date.now();
       notify({ user, profile: profileResult.data, access, phase: 'authenticated', offline: false, canSync: Boolean(user.email_confirmed_at) && ['pro', 'teste', 'expirado'].includes(access), offlineUntil: null, error: null });
       return snapshot();
     } catch (error) {
@@ -462,7 +470,7 @@
         });
       }
       return snapshot();
-    }
+    } finally { if (refreshInProgress === epoch) refreshInProgress = 0; }
   }
 
   function invalid(id, message) {
@@ -650,7 +658,7 @@
     bind(el('authSwitch'), 'click', event => { event.preventDefault(); open(mode === 'login' ? 'signup' : 'login'); });
     bind(document, 'click', event => {
       const button = event.target.closest('[data-auth]');
-      if (button && !button.disabled) { event.preventDefault(); open(button.dataset.auth); }
+      if (button && !button.disabled && !(state.user && state.phase==='authenticated')) { event.preventDefault(); open(button.dataset.auth); }
     });
     notify({ phase: 'loading', error: null });
     if (!configuration?.supabaseUrl || !configuration?.publishableKey || !global.supabase?.createClient) {
@@ -668,6 +676,15 @@
     bind(global, 'offline', () => refreshAccess());
     bind(global, 'storage', event => {
       if (event.key !== authStorageKey && event.key !== permitStorageKey && event.key !== null) return;
+      // A outra aba renova os carimbos da permissão. Revalidar em resposta
+      // a todo carimbo gera um ciclo de gravações/requisições entre abas.
+      // Preserve apenas mudanças efetivas de identidade, perfil ou acesso.
+      if(event.key===permitStorageKey && event.oldValue && event.newValue){
+        try {
+          const parsePermit=value=>{const p=JSON.parse(value);return JSON.stringify([p.schema,p.uid,p.sessionId,p.access,p.user,p.profile]);};
+          if(parsePermit(event.oldValue)===parsePermit(event.newValue))return;
+        } catch {}
+      }
       const identity = sessionIdentity(storedSession());
       if (!identity || (state.user && identity.uid !== state.user.id)) {
         refreshEpoch++;
@@ -706,6 +723,8 @@
       }
       if (linkErrorPending) return;
       if (['INITIAL_SESSION', 'SIGNED_IN', 'TOKEN_REFRESHED', 'USER_UPDATED'].includes(event)) {
+        if(event==='INITIAL_SESSION' && refreshInProgress && (!state.user || state.user.id===session?.user?.id))return;
+        if(event==='SIGNED_IN' && session?.user?.id && session.user.id===state.user?.id && state.phase==='authenticated' && !state.offline && Date.now()-lastVerifiedAt<30000)return;
         // Em falha de rede, INITIAL_SESSION pode vir sem sessão, enquanto o
         // armazenamento do SDK preserva uma sessão expirada para renovar.
         if (event === 'INITIAL_SESSION' && !session && storedSession()) {

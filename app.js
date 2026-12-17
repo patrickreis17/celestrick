@@ -1,8 +1,9 @@
-/* Celestrick 3.4 — interface, navegação e ferramentas. */
+/* Celestrick 3.5 — interface, navegação e ferramentas. */
 (() => {
   'use strict';
   const C = window.CelestrickCore;
   const A = window.CelestrickAvatars;
+  const R = window.CelestrickReminders;
   const $ = id => document.getElementById(id);
   const fmt = value => C.money.format(Number(value) || 0);
   const num = value => C.decimal.format(Number(value) || 0);
@@ -27,7 +28,14 @@
   const currentAvatar = () => state.demo ? 'volt' : A.normalize(state.snap?.user?.user_metadata?.celestrick_avatar);
   const accountName = () => state.demo ? 'Ana' : C.cleanName(state.snap?.profile?.nome || state.snap?.user?.user_metadata?.nome);
   const trialDeadlineReached = () => state.snap?.access === 'teste' && Number.isFinite(Date.parse(state.snap?.profile?.teste_fim)) && Date.parse(state.snap.profile.teste_fim) <= Date.now();
-  const active = () => !state.demo && ['pro', 'teste'].includes(state.snap?.access) && state.snap?.phase === 'authenticated' && !trialDeadlineReached() && (!state.snap?.offline || (Number.isFinite(state.snap.offlineUntil) && state.snap.offlineUntil > Date.now()));
+  const proDeadlineReached = () => state.snap?.access === 'pro' && state.snap?.profile?.cortesia !== true && (!Number.isFinite(Date.parse(state.snap?.profile?.pro_ate)) || Date.parse(state.snap.profile.pro_ate) <= Date.now());
+  const active = () => !state.demo && ['pro', 'teste'].includes(state.snap?.access) && state.snap?.phase === 'authenticated' && !trialDeadlineReached() && !proDeadlineReached() && (!state.snap?.offline || (Number.isFinite(state.snap.offlineUntil) && state.snap.offlineUntil > Date.now()));
+  const locked = () => !state.demo && Boolean(state.snap?.user) && !active();
+  const isTestAccount = () => state.snap?.user?.id === window.CELESTRICK_CONFIG.testAccountId;
+  let lastAuthSignature = '', lastHistoryPull = 0, returnHandled = false, importEpoch = 0, pdfReviewUid = null;
+  let reminderBusy = false, reminderMessage = '', reminderLast = 0;
+  const htmlMemory = new WeakMap();
+  function stableHTML(node, html) { if (node && htmlMemory.get(node) !== html) { node.innerHTML = html; htmlMemory.set(node, html); } }
   const writable = () => active() && !state.dataError;
   function toast(message) { const node = $('toast'); node.textContent = message; node.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => node.classList.remove('show'), 5000); }
   function confirmAction({ title, text, confirm = 'Confirmar', danger = false, iconName = 'info' }) {
@@ -41,7 +49,7 @@
   function closeConfirm(value) { if (!confirmResolver) return; const done = confirmResolver; confirmResolver = null; $('confirmDialog').close(); done(value); if (lastFocused?.isConnected) lastFocused.focus(); }
   function syncAccountControls() {
     const signedIn = Boolean(state.snap?.user && !state.demo);
-    if ($('headerLogin')) $('headerLogin').hidden = signedIn;
+    if ($('headerLogin')) $('headerLogin').hidden = signedIn || state.snap?.phase==='loading' || state.snap?.phase==='error';
     if ($('sidebarLogout')) $('sidebarLogout').hidden = !signedIn;
   }
   function closeDemoOffer(restoreFocus = true) {
@@ -65,17 +73,19 @@
     }, 1200);
   }
   async function logout() {
-    if (!state.uid || state.demo) return;
+    if (!state.snap?.user || state.demo) { await window.CelestrickAuth.signOut(); return; }
     const uid = state.uid;
     const ok = await confirmAction({ title: 'Deseja sair da sua conta?', text: 'Seus cálculos salvos neste aparelho serão preservados. Você poderá entrar novamente com a mesma conta.', confirm: 'Sim, sair', iconName: 'logout' });
     if (!ok || state.uid !== uid) return;
-    const buttons = document.querySelectorAll('#logoutBtn, #sidebarLogout, #profileLogout');
+    const buttons = document.querySelectorAll('#logoutBtn, #sidebarLogout, #profileLogout, #accessGate [data-action="logout"]');
     buttons.forEach(button => button.disabled = true);
     try {
       clearTimeout(draftTimer);
       if (state.dirty && writable()) save('celestrick.draft', state.draft);
       ++paymentEpoch; ++checkoutEpoch; ++avatarEpoch;
+      if(R) await Promise.race([R.disconnect(state.uid, window.CelestrickAuth.getClient()),new Promise(resolve=>setTimeout(resolve,2000))]).catch(()=>{});
       await window.CelestrickAuth.signOut();
+      $('authPanel').hidden = true; $('landing').hidden = false;
       toast('Você saiu da conta. Seus registros continuam neste aparelho.');
     } finally { buttons.forEach(button => { if (button.isConnected) button.disabled = false; }); }
   }
@@ -112,7 +122,7 @@
       throw error;
     }
   }
-  function requireWrite() { if (writable()) return true; toast(state.demo ? 'Esta é uma demonstração. Crie sua conta para usar seus dados.' : 'Precisamos confirmar um acesso ativo para fazer esta alteração. Seus registros continuam disponíveis para consulta.'); return false; }
+  function requireWrite() { if (writable()) return true; toast(state.demo ? 'Esta é uma demonstração. Crie sua conta para usar seus dados.' : 'Precisamos confirmar um acesso ativo para fazer esta alteração. Seus registros continuam preservados.'); return false; }
   // History writes have one durable source: the per-account sync envelope.
   // A network response can never select a different account for a queued write.
   function closeHistorySync() {
@@ -129,7 +139,7 @@
   function canSyncHistory(uid = state.uid, epoch = historyEpoch) {
     return Boolean(uid && uid === state.uid && epoch === historyEpoch && !state.demo &&
       state.snap?.user?.id === uid && state.snap?.phase === 'authenticated' &&
-      state.snap?.canSync === true && !state.snap?.offline && navigator.onLine !== false);
+      active() && state.snap?.canSync === true && !state.snap?.offline && navigator.onLine !== false);
   }
   function historyWritable() {
     return writable() && Boolean(historySync && state.sync?.writable) && !state.historyBusy;
@@ -232,7 +242,7 @@
       const next = { ...state.cfg, nomeMe: state.history[0].nomeMe, nomeBro: state.history[0].nomeBro };
       try { save('celestrick.cfg', next); state.cfg = next; } catch {}
     }
-    updateSyncUI();
+    updateSyncUI(); updatePendingBanner(); checkReminder();
     const editing = document.activeElement?.closest('#viewRoot form');
     if (changed && state.loaded && !editing && !state.dirty && ['home', 'history', 'analytics'].includes(state.view)) render();
   }
@@ -279,7 +289,7 @@
   }
   function syncStatusHTML() {
     const status = syncPresentation();
-    return `<div class="sync-symbol">${icon(status.symbol)}</div><div class="sync-copy"><strong>${esc(status.title)}</strong><p>${esc(status.detail)}</p></div><div class="sync-actions">${state.syncConflicts.length ? btn('Revisar diferenças', 'review-sync', 'arrow-right', 'secondary small') : btn('Sincronizar', 'sync-now', 'refresh', 'ghost small', state.sync?.phase === 'syncing' || !canSyncHistory() ? 'disabled' : '')}</div>`;
+    return `<div class="sync-symbol">${icon(status.symbol)}</div><div class="sync-copy"><strong>${esc(status.title)}</strong><p>${esc(status.detail)}</p></div><div class="sync-actions">${state.syncConflicts.length ? btn('Revisar diferenças', 'review-sync', 'arrow-right', 'secondary small') : btn(state.sync?.phase === 'syncing' ? 'Sincronizando' : 'Sincronizar', 'sync-now', 'refresh', 'secondary small', state.sync?.phase === 'syncing' || !canSyncHistory() ? 'disabled' : '')}</div>`;
   }
   function conflictVersionHTML(record, label) {
     if (!record || record.deleted || record.excluido_em || record._deleted) return `<div class="conflict-version"><span class="eyebrow">${label}</span><strong>Registro excluído</strong><p class="hint">Esta versão mantém o mês apagado.</p></div>`;
@@ -294,16 +304,16 @@
     return state.syncConflicts.map(conflict => `<article class="sync-conflict"><div><span class="badge warning">Revisão necessária</span><h3>${esc(C.monthName(conflict.month))}</h3><p class="muted text-small">${esc(conflict.message || 'Este mês foi alterado em mais de um aparelho. Compare as versões antes de escolher.')}</p></div><div class="conflict-versions">${conflictVersionHTML(conflict.localDeleted ? null : conflict.local, 'Neste aparelho')}${conflictVersionHTML(conflict.remoteDeleted ? null : conflict.remote, 'Na nuvem')}</div><div class="conflict-buttons">${btn('Usar a versão da nuvem', 'resolve-cloud', 'cloud-check', 'secondary', `data-id="${esc(conflict.id)}" ${!active() || state.historyBusy ? 'disabled' : ''}`)}${btn('Usar a versão deste aparelho', 'resolve-local', 'upload', 'secondary', `data-id="${esc(conflict.id)}" ${!active() || state.historyBusy ? 'disabled' : ''}`)}</div></article>`).join('');
   }
   function updateSyncUI() {
-    const visible = Boolean(state.uid && !state.demo && state.loaded);
+    const visible = Boolean(state.uid && !state.demo && active() && state.loaded);
     const notice = $('syncNotice');
     if (notice) {
       notice.hidden = !visible;
-      if (visible) { notice.dataset.tone = syncPresentation().tone; const html = syncStatusHTML(); if (notice.innerHTML !== html) notice.innerHTML = html; }
+      if (visible) { notice.dataset.tone = syncPresentation().tone; const html = syncStatusHTML(); stableHTML(notice, html); }
     }
     const profileStatus = $('profileSyncStatus');
-    if (profileStatus && visible) { profileStatus.dataset.tone = syncPresentation().tone; const html = syncStatusHTML(); if (profileStatus.innerHTML !== html) profileStatus.innerHTML = html; }
+    if (profileStatus && visible) { profileStatus.dataset.tone = syncPresentation().tone; const html = syncStatusHTML(); stableHTML(profileStatus, html); }
     const conflicts = $('syncConflicts');
-    if (conflicts && visible) { const html = conflictsHTML(); if (conflicts.innerHTML !== html) conflicts.innerHTML = html; }
+    if (conflicts && visible) { const html = conflictsHTML(); stableHTML(conflicts, html); }
     updateConnectivity();
   }
   async function mutateHistory(operation) {
@@ -349,7 +359,7 @@
       if (!Array.isArray(apps)) throw Error('A lista de aparelhos precisa ser revisada. Seus dados foram preservados.');
       if (apps.some(item => !item || !Number.isFinite(item.kwh) || item.kwh < 0 || !Number.isFinite(item.cost) || item.cost < 0)) throw Error('Há um aparelho salvo que precisa ser revisado. Exporte uma cópia para conservar todos os dados.');
       state.appliances = apps.map((item, i) => ({ ...item, id: String(item.id || 'anterior-' + i), name: C.cleanName(item.name) || 'Aparelho salvo' }));
-      state.pendingCheckout = C.readJson(localStorage, state.prefix + 'celestrick.checkout', null);
+      try { localStorage.removeItem(state.prefix + 'celestrick.checkout'); } catch {}
       state.draft = { ...freshDraft(), ...C.readJson(localStorage, state.prefix + 'celestrick.draft', {}) };
       if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(state.draft.mes)) state.draft.mes = C.currentMonth();
     } catch (error) { state.dataError = error.message; state.history = []; state.appliances = []; state.draft = freshDraft(); }
@@ -357,6 +367,8 @@
     try { const theme = localStorage.getItem(state.prefix + 'celestrick.theme'); if (theme) applyTheme(JSON.parse(theme), false); } catch {}
   }
   function makeDemo() {
+    if (state.snap?.user) return;
+    $('bootScreen').hidden = true; $('accessGate').hidden = true;
     closeHistorySync();
     closeDemoOffer(false); demoViews.clear(); demoViews.add('home');
     state.demo = true; state.uid = null; state.prefix = ''; state.dataError = ''; state.loaded = true; state.view = 'home';
@@ -383,42 +395,84 @@
     $('accessBadge').textContent = state.demo ? 'DEMONSTRAÇÃO' : snap.access === 'pro' ? 'PRO' : snap.access === 'teste' ? 'TESTE GRÁTIS' : 'CONSULTA';
     $('accessBadge').className = 'badge ' + (snap.access === 'pro' ? 'success' : 'warning');
     const footerAvatar = document.querySelector('.footer-avatar');
-    if (footerAvatar) footerAvatar.innerHTML = A.render(currentAvatar(), accountName(), 'avatar-small');
+    if (footerAvatar) stableHTML(footerAvatar, A.render(currentAvatar(), accountName(), 'avatar-small'));
     const notice = $('accessNotice');
     notice.hidden = state.demo || (active() && !state.dataError);
     if (!notice.hidden) notice.innerHTML = `<div>${icon('info')}<strong>${state.dataError ? 'Seus dados precisam de atenção' : snap.access === 'expirado' ? 'Seu período de teste terminou' : 'Não foi possível confirmar seu acesso'}</strong><p>${esc(state.dataError || 'Seu histórico continua disponível para consulta e exportação. Novos cálculos e alterações precisam de acesso ativo.')}</p></div>${btn('Ver meu perfil', 'profile', 'user', 'secondary small')}${btn('Tentar novamente', 'refresh-access', 'refresh', 'ghost small')}`;
     updateConnectivity();
   }
+  function gate(reason) {
+    $('bootScreen').hidden = true; $('landing').hidden = true; $('authPanel').hidden = true; $('workspace').hidden = true;
+    $('accessGate').hidden = false; $('headerLogin').hidden = true;
+    closeDemoOffer(false);
+    if ($('pdfDialog').open) { ++importEpoch; $('pdfDialog').close(); }
+    if (historySync) closeHistorySync();
+    if(state.dirty&&state.loaded&&state.uid===state.snap?.user?.id){try{save('celestrick.draft',state.draft);}catch{}state.dirty=false;}
+    $('viewRoot').replaceChildren();
+    const expired = reason === 'expired';
+    const message = expired ? 'Seu período de acesso terminou. Ative o PRO para continuar utilizando o aplicativo. Seus registros permanecem guardados na sua conta.' : (state.snap?.error || 'Conecte-se à internet e confirme seu acesso para continuar.');
+    stableHTML($('gateContent'), `<div class="gate-icon">${icon(expired?'lock':'shield')}</div><h1 id="gateHeading">${expired?'Seu acesso terminou.':'Vamos confirmar seu acesso.'}</h1><p class="muted">${esc(message)}</p>${expired?paymentPanel():''}<div class="gate-actions">${btn(state.checkingPayments?'Verificando…':'Já paguei · verificar acesso','refresh-payments','refresh','secondary',state.checkingPayments?'disabled':'')}${btn('Sair da conta','logout','logout','ghost')}</div>${state.paymentsError?`<p class="error-text">${esc(state.paymentsError)}</p>`:''}${state.payments.some(row=>row.status==='aprovado'&&row.pro_liberado!==true)?'<p class="hint">Pagamento registrado. Aguardando liberação pelo servidor.</p>':''}`);
+  }
   function onAuthState(snapshot) {
-    if (state.uid && state.uid !== snapshot.user?.id) { closeHistorySync(); closeConfirm(false); closeDemoOffer(false); clearTimeout(draftTimer); ++paymentEpoch; ++checkoutEpoch; ++avatarEpoch; }
+    const previous = state.snap;
+    const nextUid = snapshot.user?.id || null;
+    const changedAccount = Boolean(state.uid && state.uid !== nextUid);
+    if (changedAccount) {
+      closeHistorySync(); closeConfirm(false); closeDemoOffer(false); clearTimeout(draftTimer); ++paymentEpoch; ++checkoutEpoch; ++avatarEpoch; ++importEpoch;
+      if ($('pdfDialog').open) $('pdfDialog').close();
+      const oldUid=state.uid; if(R)R.disconnect(oldUid,window.CelestrickAuth.getClient()).catch(()=>{});
+      state.uid=null; state.loaded=false; state.history=[]; state.appliances=[]; state.result=null; state.payments=[]; state.paymentBusy=false; state.checkingPayments=false; state.paymentsError=''; reminderMessage=''; lastHistoryPull=0;
+    }
     state.snap = snapshot;
     syncAccountControls();
-    if (snapshot.phase === 'loading' && !state.demo) { $('workspace').hidden = true; return; }
-    if (snapshot.phase === 'error' && !snapshot.user && !state.demo) { $('workspace').hidden = true; if ($('authPanel').hidden) $('landing').hidden = false; toast(snapshot.error || 'Confira sua conexão e entre novamente.'); return; }
-    if (snapshot.phase === 'recovery') { state.demo = false; $('workspace').hidden = true; $('landing').hidden = true; $('authPanel').hidden = false; return; }
-    if (snapshot.phase === 'authenticated' || (snapshot.phase === 'error' && snapshot.user)) {
-      closeDemoOffer(false);
-      const accountChanged = state.uid !== snapshot.user.id || !state.loaded;
-      state.demo = false; if (accountChanged) loadData(snapshot.user.id);
-      $('landing').hidden = true; $('authPanel').hidden = true; $('workspace').hidden = false;
-      if (new URLSearchParams(location.search).has('pagamento')) state.view = 'profile';
-      updateAccount();
-      if (!historySync && !state.dataError) startHistorySync(snapshot.user.id);
-      else if (canSyncHistory()) queueHistorySync(250);
-      // A revalidação não deve apagar um formulário em edição.
-      if (accountChanged || !document.activeElement?.closest('#viewRoot form') || state.dataError || !active()) render();
-      else updateCountdown();
+    const signature = JSON.stringify([snapshot.phase,nextUid,snapshot.access,snapshot.offline,snapshot.canSync,snapshot.error,snapshot.profile,snapshot.user?.email,snapshot.user?.user_metadata]);
+    const same = signature === lastAuthSignature;
+    lastAuthSignature = signature;
+    if (snapshot.phase === 'loading' && !state.demo) {
+      $('workspace').hidden=true; $('landing').hidden=true; $('accessGate').hidden=true; $('bootScreen').hidden=false;
       return;
     }
+    $('bootScreen').hidden=true;
+    if (snapshot.phase === 'recovery') { state.demo=false; $('accessGate').hidden=true; $('workspace').hidden=true; $('landing').hidden=true; $('authPanel').hidden=false; return; }
+    if (snapshot.phase === 'authenticated' || (snapshot.phase === 'error' && snapshot.user)) {
+      closeDemoOffer(false); state.demo=false;
+      const expired = snapshot.access === 'expirado' || trialDeadlineReached() || proDeadlineReached();
+      if (!active()) {
+        state.uid=nextUid; state.prefix='user:'+nextUid+':';
+        if (!same || $('accessGate').hidden) { closeConfirm(false); gate(expired?'expired':'verify'); }
+        handlePaymentReturn(); return;
+      }
+      const accountChanged = state.uid!==nextUid || !state.loaded || $('accessGate').hidden===false;
+      if (accountChanged) loadData(nextUid);
+      $('accessGate').hidden=true; $('landing').hidden=true; $('authPanel').hidden=true; $('workspace').hidden=false;
+      if (new URLSearchParams(location.search).has('pagamento') && !returnHandled) state.view='profile';
+      if(accountChanged&&new URLSearchParams(location.search).get('lembrete')==='pendente'){state.view='history';state.filter='pending';}
+      if (!historySync && !state.dataError) { lastHistoryPull=Date.now(); startHistorySync(nextUid); }
+      else if (canSyncHistory() && (previous?.offline || Date.now()-lastHistoryPull>=60000)) { lastHistoryPull=Date.now(); queueHistorySync(250); }
+      if (accountChanged || (!same && !document.activeElement?.closest('#viewRoot form'))) render();
+      else { updateCountdown(); updatePendingBanner(); }
+      handlePaymentReturn(); checkReminder(); return;
+    }
+    if (snapshot.phase==='error' && !snapshot.user && !state.demo) {
+      $('workspace').hidden=true; $('landing').hidden=true; $('authPanel').hidden=true; $('accessGate').hidden=false;
+      stableHTML($('gateContent'), `<div class="gate-icon">${icon('cloud-off')}</div><h1 id="gateHeading">Não foi possível conectar.</h1><p>${esc(snapshot.error || 'Verifique sua internet.')}</p>${btn('Tentar novamente','refresh-access','refresh','primary')}${btn('Voltar para o início','logout','logout','ghost')}`); return;
+    }
     if (snapshot.phase === 'anonymous' && !state.demo) {
-      if (state.uid) { closeHistorySync(); state.uid = null; state.loaded = false; state.history = []; state.appliances = []; state.result = null; }
-      $('workspace').hidden = true;
-      if ($('trialBanner')) $('trialBanner').hidden = true;
-      if ($('syncNotice')) $('syncNotice').hidden = true;
-      if ($('authPanel').hidden) $('landing').hidden = false;
+      $('accessGate').hidden=true; $('workspace').hidden=true;
+      $('trialBanner').hidden=true; $('syncNotice').hidden=true; $('pendingBanner').hidden=true;
+      if ($('authPanel').hidden) $('landing').hidden=false;
     }
   }
+  function handlePaymentReturn() {
+    if (returnHandled || !new URLSearchParams(location.search).has('pagamento')) return;
+    returnHandled=true;
+    const uid=state.uid;
+    // O retorno não concede acesso. Verifica o servidor algumas vezes e encerra.
+    [300,3500,10000].forEach(delay=>setTimeout(()=>{if(state.uid===uid&&!state.demo&&!state.snap?.offline)loadPayments();},delay));
+    try { const url=new URL(location.href); ['pagamento','collection_id','collection_status','payment_id','status','external_reference','payment_type','merchant_order_id','preference_id','site_id','processing_mode','merchant_account_id','order_id'].forEach(k=>url.searchParams.delete(k)); history.replaceState(null,'',url.href); } catch {}
+  }
   function go(view, options = {}) {
+    if(!state.demo && !active()) return;
     if (!['home','history','calc','analytics','profile'].includes(view)) return;
     state.view = view; render();
     if (options.scroll !== false) window.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
@@ -449,7 +503,7 @@
     const names = C.hasNames(state.cfg), disabled = !names || (!active() && !state.demo);
     const d = state.draft;
     const field = (name, label, unit, hint = '', required = false) => `<label class="field">${label}<span class="input-wrap"><input name="${name}" id="input-${name}" inputmode="decimal" autocomplete="off" value="${esc(d[name]||'')}" placeholder="${required?'0':'0,00'}" ${required?'required':''}><span class="input-unit">${unit}</span></span>${hint?`<span class="hint">${hint}</span>`:''}</label>`;
-    return `<div class="view-stack">${!names?nameForm():`<div class="people-summary card compact"><span>${icon('user')} ${esc(state.cfg.nomeMe)} <span class="muted">&</span> ${esc(state.cfg.nomeBro)}</span>${linkView('Editar nomes','profile','settings','ghost small')}</div>`}<div class="calculator-layout"><form id="calculatorForm" class="view-stack"><fieldset ${disabled?'disabled':''} class="view-stack fieldset-reset"><section class="card"><div class="card-head"><div><span class="step-label">01 · Leitura</span><h2 class="card-title">Quanto você consumiu?</h2></div>${icon('calculator')}</div><div class="form-grid date-row"><label class="field date-field"><span class="field-label">Mês de referência</span><input type="month" name="mes" value="${esc(d.mes)}" required></label><label class="field date-field"><span class="field-label">Vencimento <span class="optional">opcional</span></span><input type="date" name="vencimento" value="${esc(d.vencimento||'')}"></label></div><div class="form-grid">${field('ant','Leitura anterior','kWh','O número do seu medidor no início do período.',true)}${field('atu','Leitura atual','kWh','O número do mesmo medidor agora.',true)}</div><div class="meter-preview"><span>${icon('zap')} Consumo do seu medidor</span><strong id="meterPreview">${Number.isFinite(C.parse(d.atu))&&Number.isFinite(C.parse(d.ant))?num(Math.max(0,C.parse(d.atu)-C.parse(d.ant))):'0'} <small>kWh</small></strong></div></section><section class="card"><div class="card-head"><div><span class="step-label">02 · Fatura</span><h2 class="card-title">Os números da conta de luz</h2></div>${icon('file')}</div><div class="form-grid">${field('kwhTot','Consumo total da fatura','kWh','É o consumo do mês, não a leitura do relógio.',true)}${field('vTot','Valor total da fatura','R$','O total com taxas que aparece na conta.',true)}${field('cosip','Iluminação pública · COSIP','R$')}${field('band','Bandeira tarifária','R$')}${field('outros','Outros valores','R$','Multa, juros ou outros acréscimos.')}</div><p class="hint">Informe cada taxa uma vez. Elas serão retiradas do total para calcular o preço médio da energia.</p><label class="field">Como dividir a bandeira?<select name="bandMode"><option value="meio" ${d.bandMode!=='prop'?'selected':''}>Metade para cada pessoa</option><option value="prop" ${d.bandMode==='prop'?'selected':''}>Proporcional ao consumo</option></select></label><p class="hint">Energia proporcional ao consumo; COSIP e outros valores divididos igualmente.</p></section><div id="calcFeedback" class="error-text" role="alert"></div><button class="button primary calculate-button" type="submit">${icon('zap')} Calcular divisão</button></fieldset></form><div class="view-stack result-column"><section id="calculationResult" aria-live="polite">${resultHTML()}</section><section class="card compact"><h3>Talão sempre à mão</h3><p class="muted text-small">Selecione o PDF original para compartilhar pelo celular. Ele não é enviado automaticamente ao servidor.</p>${btn('Enviar talão em PDF','share-pdf','file','secondary',state.demo?'disabled':'')}<input type="file" id="pdfInput" accept="application/pdf,.pdf" hidden></section></div></div></div>`;
+    return `<div class="view-stack">${!names?nameForm():`<div class="people-summary card compact"><span>${icon('user')} ${esc(state.cfg.nomeMe)} <span class="muted">&</span> ${esc(state.cfg.nomeBro)}</span>${linkView('Editar nomes','profile','settings','ghost small')}</div>`}<div class="calculator-layout"><form id="calculatorForm" class="view-stack"><fieldset ${disabled?'disabled':''} class="view-stack fieldset-reset"><section class="card"><div class="card-head"><div><span class="step-label">01 · Leitura</span><h2 class="card-title">Quanto você consumiu?</h2></div>${icon('calculator')}</div><div class="form-grid date-row"><label class="field date-field"><span class="field-label">Mês de referência</span><input type="month" name="mes" value="${esc(d.mes)}" required></label><label class="field date-field"><span class="field-label">Vencimento <span class="optional">opcional</span></span><input type="date" name="vencimento" value="${esc(d.vencimento||'')}"></label></div><div class="form-grid">${field('ant','Leitura anterior','kWh','O número do seu medidor no início do período.',true)}${field('atu','Leitura atual','kWh','O número do mesmo medidor agora.',true)}</div><div class="meter-preview"><span>${icon('zap')} Consumo do seu medidor</span><strong id="meterPreview">${Number.isFinite(C.parse(d.atu))&&Number.isFinite(C.parse(d.ant))?num(Math.max(0,C.parse(d.atu)-C.parse(d.ant))):'0'} <small>kWh</small></strong></div></section><section class="card"><div class="card-head"><div><span class="step-label">02 · Fatura</span><h2 class="card-title">Os números da conta de luz</h2></div>${icon('file')}</div><div class="form-grid">${field('kwhTot','Consumo total da fatura','kWh','É o consumo do mês, não a leitura do relógio.',true)}${field('vTot','Valor total da fatura','R$','O total com taxas que aparece na conta.',true)}${field('cosip','Iluminação pública · COSIP','R$')}${field('band','Bandeira tarifária','R$')}${field('outros','Outros valores','R$','Multa, juros ou outros acréscimos.')}</div><p class="hint">Informe cada taxa uma vez. Elas serão retiradas do total para calcular o preço médio da energia.</p><label class="field">Como dividir a bandeira?<select name="bandMode"><option value="meio" ${d.bandMode!=='prop'?'selected':''}>Metade para cada pessoa</option><option value="prop" ${d.bandMode==='prop'?'selected':''}>Proporcional ao consumo</option></select></label><p class="hint">Energia proporcional ao consumo; COSIP e outros valores divididos igualmente.</p></section><div id="calcFeedback" class="error-text" role="alert"></div><button class="button primary calculate-button" type="submit">${icon('zap')} Calcular divisão</button></fieldset></form><div class="view-stack result-column"><section id="calculationResult" aria-live="polite">${resultHTML()}</section><section class="card compact"><h3>Importar conta de luz</h3><p class="muted text-small">Leia o PDF da sua fatura e confira os valores para preencher o cálculo. O arquivo fica neste aparelho.</p><div class="pdf-actions">${btn('Importar fatura PDF','import-pdf','upload','primary',!writable()?'disabled':'')}${btn('Compartilhar PDF','share-pdf','share','secondary',state.demo?'disabled':'')}</div></section></div></div></div>`;
   }
   function resultHTML() {
     const r = state.result;
@@ -499,18 +553,19 @@
   function paymentPanel() {
     const p = state.snap?.profile, access = state.snap?.access;
     if(state.demo) return `<section class="card" id="proPlan">${A.render('volt','','offer-avatar')}<span class="eyebrow">O próximo passo é seu</span><h3>Experimente com a sua conta de luz.</h3><p class="muted">Saiba quanto cada pessoa paga, guarde os meses e compartilhe uma divisão clara.</p><button type="button" class="button primary" data-auth="signup">Começar teste grátis ${icon('arrow-right')}</button><p class="hint">1 dia após confirmar o e-mail. Sem cartão de crédito.</p></section>`;
-    if(access==='pro') return `<section class="plan-card pro-active" id="proPlan"><span class="badge success">${icon('check')} PRO ATIVO</span><h2>${p?.cortesia?'Seu PRO é vitalício.':'Seu acesso está ativo.'}</h2><p>${p?.cortesia?'Todas as funções desta versão, sem cobrança e sem renovação.':'Validade: '+(p?.pro_ate?new Date(p.pro_ate).toLocaleDateString('pt-BR'):'consulte seu perfil')+'.'}</p></section>`;
-    return `<section class="plan-card" id="proPlan"><div class="card-head"><span class="badge warning">AMBIENTE DE TESTES</span>${icon('zap')}</div><span class="eyebrow">Celestrick PRO · plano anual</span><h2>Mais controle, o ano inteiro.</h2><div class="plan-price">${fmt(window.CELESTRICK_CONFIG.annualPrice)}<small>/ 12 meses</small></div><ul class="feature-list"><li>${icon('check')} Divisão, análises e ferramentas de consumo</li><li>${icon('check')} Até 50 meses de histórico sincronizado</li><li>${icon('check')} Resumo em imagem e compartilhamento do talão</li></ul><div class="warning-box">${icon('info')} <p>Integração de pagamento em teste. A confirmação de um pagamento fictício não ativa uma assinatura real.</p></div>${btn(state.pendingCheckout?'Continuar pagamento de teste':'Testar pagamento do PRO','checkout','arrow-right','primary',state.paymentBusy?'disabled':'')}<p class="hint">O Mercado Pago abre em sua própria página. A verificação do plano continua sendo feita pelo servidor.</p><div id="checkoutFeedback" role="status"></div></section>`;
+    if(access==='pro'&&active()) return `<section class="plan-card pro-active" id="proPlan"><span class="badge success">${icon('check')} PRO ATIVO</span><h2>${p?.cortesia?'Seu PRO é vitalício.':'Seu acesso está ativo.'}</h2><p>${p?.cortesia?'Todas as funções desta versão, sem cobrança e sem renovação.':'Validade: '+(p?.pro_ate?new Date(p.pro_ate).toLocaleDateString('pt-BR'):'consulte seu perfil')+'.'}</p></section>`;
+    return `<section class="plan-card" id="proPlan"><div class="card-head"><span class="badge warning">AMBIENTE DE TESTES</span>${icon('zap')}</div><span class="eyebrow">Celestrick PRO · plano anual</span><h2>Mais controle, o ano inteiro.</h2><div class="plan-price">${fmt(window.CELESTRICK_CONFIG.annualPrice)}<small>/ 12 meses</small></div><ul class="feature-list"><li>${icon('check')} Divisão, análises e ferramentas de consumo</li><li>${icon('check')} Até 50 meses de histórico sincronizado</li><li>${icon('check')} Importação de faturas PDF e lembretes</li></ul><div class="warning-box">${icon('info')} <p>Pagamentos reais ainda não estão disponíveis. Somente a conta autorizada pode testar a integração.</p></div>${isTestAccount()?btn(state.paymentBusy?'Abrindo…':'Testar pagamento do PRO','checkout','arrow-right','primary',state.paymentBusy?'disabled':''):'<p class="hint">Aguarde a disponibilidade do pagamento oficial.</p>'}<p class="hint">O Mercado Pago abre em sua própria página. A verificação do plano continua sendo feita pelo servidor.</p><div id="checkoutFeedback" role="status"></div></section>`;
   }
   function paymentsHTML() {
     const rows=state.payments;
-    return `<section class="card"><div class="card-head"><div><span class="eyebrow">Acompanhamento no servidor</span><h2 class="card-title">Pagamentos do PRO</h2></div>${btn('Verificar','refresh-payments','refresh','ghost small',state.checkingPayments?'disabled':'')}</div>${new URLSearchParams(location.search).has('pagamento')?'<p class="warning-box">Você retornou do Mercado Pago. O retorno, por si só, não confirma uma aprovação. Verifique o status abaixo.</p>':''}${state.paymentsError?`<p class="error-text">${esc(state.paymentsError)}</p>`:''}<div class="payment-list">${rows.length?rows.map(row=>`<article class="payment-item"><div><strong>${fmt(row.valor)} · ${row.ambiente==='teste'?'Teste':'PRO anual'}</strong><p class="hint">${new Date(row.criado_em).toLocaleString('pt-BR')}</p></div><span class="badge ${row.status==='aprovado'?'success':row.status==='erro'?'danger':'warning'}">${row.status==='aprovado'?'Aprovado':row.status==='erro'?'Não concluído':'Aguardando confirmação'}</span>${row.status==='aprovado'&&row.ambiente==='teste'?'<p class="hint">Pagamento de teste aprovado. Seu plano não foi alterado.</p>':''}</article>`).join(''):'<p class="muted text-small">Toque em Verificar para consultar seus pagamentos. Não exibimos uma aprovação sem confirmação do servidor.</p>'}</div></section>`;
+    return `<section class="card"><div class="card-head"><div><span class="eyebrow">Acompanhamento no servidor</span><h2 class="card-title">Pagamentos do PRO</h2></div>${btn('Verificar','refresh-payments','refresh','ghost small',state.checkingPayments?'disabled':'')}</div>${new URLSearchParams(location.search).has('pagamento')?'<p class="warning-box">Você retornou do Mercado Pago. O retorno, por si só, não confirma uma aprovação. Verifique o status abaixo.</p>':''}${state.paymentsError?`<p class="error-text">${esc(state.paymentsError)}</p>`:''}<div class="payment-list">${rows.length?rows.map(row=>`<article class="payment-item"><div><strong>${fmt(row.valor)} · ${row.ambiente==='teste'?'Teste':'PRO anual'}</strong><p class="hint">${new Date(row.criado_em).toLocaleString('pt-BR')}</p></div><span class="badge ${row.status==='aprovado'?'success':row.status==='erro'?'danger':'warning'}">${row.status==='aprovado'?'Aprovado':row.status==='erro'?'Não concluído':'Aguardando confirmação'}</span>${row.status==='aprovado'&&row.ambiente==='teste'?'<p class="hint">Pagamento de teste aprovado. A liberação depende da confirmação do servidor.</p>':''}</article>`).join(''):'<p class="muted text-small">Toque em Verificar para consultar seus pagamentos. Não exibimos uma aprovação sem confirmação do servidor.</p>'}</div></section>`;
   }
   function profile() {
     const snap = state.snap || {}, name = accountName(), email = state.demo ? 'Demonstração sem cadastro' : snap.user?.email || '';
     let legacy = false; try { legacy = !!localStorage.getItem('celestrick.hist'); } catch {}
     return `<div class="view-stack">
       ${cloudPanel()}
+      ${reminderPanel()}
       <div class="account-grid">
         <div class="view-stack">
           <section class="card account-card">
@@ -539,14 +594,19 @@
     </div>`;
   }
   function render() {
+    if(!state.demo && !active()) { if (state.snap?.user) gate(state.snap.access==='expirado'||trialDeadlineReached()||proDeadlineReached()?'expired':'verify'); return; }
     if(!state.loaded) return;
     const headings={home:['',''],history:['Seu histórico.','Organizado por mês, com cada repasse no seu lugar.'],calc:['Vamos dividir a conta.','Duas pessoas. Um cálculo transparente.'],analytics:['Conheça sua energia.','Compare, simule e encontre hábitos que fazem diferença.'],profile:['Do seu jeito.','Sua conta, seu plano e suas preferências.']};
     $('pageHeading').textContent=headings[state.view][0]; $('pageSubtitle').textContent=headings[state.view][1];
     document.querySelectorAll('[data-view]').forEach(node=>{node.setAttribute('aria-current',node.dataset.view===state.view?'page':'false');node.classList.toggle('active',node.dataset.view===state.view);});
     $('viewRoot').innerHTML=({home,history:historyView,calc,analytics,profile}[state.view])();
-    updateAccount(); updateCountdown(); updateSyncUI();
+    updateAccount(); updateCountdown(); updateSyncUI(); updatePendingBanner();
   }
   function updateCountdown() {
+    if (!state.demo && state.snap?.user && (trialDeadlineReached() || proDeadlineReached() || (state.snap.offline && state.snap.offlineUntil<=Date.now()))) {
+      if ($('accessGate').hidden) { closeConfirm(false); const key=state.uid+':'+state.snap.access; gate(trialDeadlineReached()||proDeadlineReached()?'expired':'verify'); if(trialRecheckKey!==key){trialRecheckKey=key;window.CelestrickAuth.refreshAccess();} }
+      return;
+    }
     if (state.snap?.offline && state.snap.offlineUntil <= Date.now()) {
       const key = state.uid + ':' + state.snap.offlineUntil;
       if (offlineRecheck !== key) { offlineRecheck = key; window.CelestrickAuth.refreshAccess(); updateAccount(); }
@@ -646,7 +706,7 @@
       for (const key of ['celestrick.hist', 'celestrick.cfg', 'celestrick.appliances', 'celestrick.cloud.v1']) raw.raw[key] = localStorage.getItem(state.prefix + key);
       return new File([JSON.stringify(raw, null, 2)], 'Celestrick-recuperacao-' + C.today() + '.json', { type: 'application/json' });
     }
-    return new File([JSON.stringify({ app: 'Celestrick', version: 2, sourceVersion: '3.4.0', createdAt: new Date().toISOString(), cfg: state.cfg, history: state.history, appliances: state.appliances, cloudRecovery: recovery }, null, 2)], 'Celestrick-backup-' + C.today() + '.json', { type: 'application/json' });
+    return new File([JSON.stringify({ app: 'Celestrick', version: 2, sourceVersion: '3.5.0', createdAt: new Date().toISOString(), cfg: state.cfg, history: state.history, appliances: state.appliances, cloudRecovery: recovery }, null, 2)], 'Celestrick-backup-' + C.today() + '.json', { type: 'application/json' });
   }
   async function replaceImportedHistory(history, settings) {
     const prefix = state.prefix;
@@ -669,7 +729,7 @@
     let data;
     try { data = JSON.parse(await file.text()); } catch { throw Error('Este arquivo não é um backup JSON válido.'); }
     if (uid !== state.uid || !requireHistoryWrite()) return;
-    if (data.app !== 'Celestrick' || data.version !== 2 || !data.cfg || !Array.isArray(data.history) || !Array.isArray(data.appliances)) throw Error('Escolha uma cópia de segurança exportada pelo Celestrick 3.2, 3.3 ou 3.4.');
+    if (data.app !== 'Celestrick' || data.version !== 2 || !data.cfg || !Array.isArray(data.history) || !Array.isArray(data.appliances)) throw Error('Escolha uma cópia de segurança exportada pelo Celestrick 3.2, 3.3, 3.4 ou 3.5.');
     const cfg = { nomeMe: C.cleanName(data.cfg.nomeMe), nomeBro: C.cleanName(data.cfg.nomeBro), bandMode: data.cfg.bandMode === 'prop' ? 'prop' : 'meio', goal: Math.max(0, C.parse(data.cfg.goal, true)) || '' };
     const history = C.normalizeHistory(data.history, cfg);
     if (history.length > 50) throw Error('O arquivo contém mais de 50 registros. A importação não pode exceder esse limite.');
@@ -697,19 +757,19 @@
     try { const u=new URL(url);return u.protocol==='https:'&&['www.mercadopago.com.br','mercadopago.com.br','sandbox.mercadopago.com.br'].includes(u.hostname)&&!u.username&&!u.password; }catch{return false;}
   }
   async function checkout() {
-    if(state.demo||state.paymentBusy)return;if(state.snap?.offline){toast('Conecte à internet para abrir o pagamento de teste.');return;}if(state.snap?.access==='pro'){toast('Seu PRO já está ativo. Não é necessário pagar.');return;}
+    if(state.demo||state.paymentBusy||!isTestAccount())return;if(state.snap?.offline){toast('Conecte à internet para abrir o pagamento de teste.');return;}if(state.snap?.access==='pro'&&active()){toast('Seu PRO já está ativo. Não é necessário pagar.');return;}
     const client=window.CelestrickAuth.getClient();if(!client||!state.snap?.user)return;
     const checkoutUid=state.uid, generation=checkoutEpoch;
-    if(!(await confirmAction({title:'Abrir pagamento de teste?',text:'Esta etapa é para testar a integração do Celestrick. Use somente os dados de teste do Mercado Pago. Um pagamento fictício não altera seu plano.',confirm:'Continuar teste',iconName:'wallet'})))return;
-    if(state.uid!==checkoutUid||generation!==checkoutEpoch||state.snap?.access==='pro')return;
-    if(state.pendingCheckout&&Date.now()-state.pendingCheckout.createdAt<23*3600000&&validCheckout(state.pendingCheckout.url)){location.assign(state.pendingCheckout.url);return;}
+    if(!(await confirmAction({title:'Abrir pagamento de teste?',text:'Esta etapa é para testar a integração do Celestrick. Use somente os dados de teste do Mercado Pago. O pagamento aprovado poderá liberar o PRO somente na conta de teste autorizada.',confirm:'Continuar teste',iconName:'wallet'})))return;
+    if(state.uid!==checkoutUid||generation!==checkoutEpoch||(state.snap?.access==='pro'&&active()))return;
+    state.pendingCheckout=null; try{localStorage.removeItem(state.prefix+'celestrick.checkout');}catch{}
     state.paymentBusy=true;render();
     try {
       const {data,error}=await client.functions.invoke('criar-pagamento',{body:{}});
       if(state.uid!==checkoutUid||generation!==checkoutEpoch)return;
       if(error){let message='Não foi possível abrir o pagamento de teste. Tente novamente.';try{const details=await error.context?.json();if(details?.erro)message=details.erro;}catch{}if(/Credencial de teste/i.test(message))message='A função de pagamento precisa de um ajuste nas credenciais de teste. Nenhuma cobrança foi aberta. O uso do aplicativo continua disponível conforme seu plano.';throw Error(message);}
       if(!data?.sucesso||data.ambiente!=='teste'||!data.referencia||!validCheckout(data.checkout_url))throw Error('A resposta do pagamento não pôde ser validada. Nenhuma página de cobrança foi aberta.');
-      state.pendingCheckout={url:data.checkout_url,reference:data.referencia,orderId:data.order_id,createdAt:Date.now()};save('celestrick.checkout',state.pendingCheckout);
+      
       location.assign(data.checkout_url);
     }catch(error){if(state.uid===checkoutUid&&generation===checkoutEpoch){const el=$('checkoutFeedback');if(el){el.textContent=error.message;el.className='error-text';}toast(error.message);}}
     finally{if(state.uid===checkoutUid&&generation===checkoutEpoch){state.paymentBusy=false;document.querySelectorAll('[data-action="checkout"]').forEach(el=>el.disabled=false);}}
@@ -721,12 +781,11 @@
     try {
       const {data,error}=await window.CelestrickAuth.getClient().from('pagamentos').select('referencia,mercado_pago_id,valor,moeda,status,ambiente,criado_em,aprovado_em,pro_liberado').eq('usuario_id',uid).order('criado_em',{ascending:false}).limit(10);
       if(epoch!==paymentEpoch||uid!==state.snap?.user?.id)return;
-      if(error)throw Error('Não foi possível consultar os pagamentos. Verifique sua conexão e tente novamente.');
-      state.payments=data||[];const pending=state.pendingCheckout;
-      if(pending&&state.payments.some(row=>row.referencia===pending.reference&&['aprovado','erro','cancelado','recusado'].includes(row.status))){state.pendingCheckout=null;save('celestrick.checkout',null);}
+      if(error){await window.CelestrickAuth.refreshAccess();throw Error('Não foi possível consultar os pagamentos. Verifique sua conexão e tente novamente.');}
+      state.payments=data||[];
       await window.CelestrickAuth.refreshAccess();
     }catch(error){if(epoch===paymentEpoch&&uid===state.uid)state.paymentsError=error.message;}
-    finally{if(epoch===paymentEpoch&&uid===state.uid){state.checkingPayments=false;if(state.view==='profile')render();}}
+    finally{if(epoch===paymentEpoch&&uid===state.uid){state.checkingPayments=false;if(locked()||state.view==='profile')render();}}
   }
   function applyTheme(theme, persist=true) {
     theme=theme==='light'?'light':'dark';document.documentElement.dataset.theme=theme;
@@ -739,7 +798,7 @@
     $('offlineBanner').hidden=!offline||Boolean(state.uid&&!state.demo);
     $('offlineBanner').textContent=active()?'Você está usando o acesso offline deste aparelho. As alterações ficam salvas para enviar quando a conexão voltar.':'Sem conexão. Consulte os registros deste aparelho e conecte para confirmar seu acesso.';
     const label=offline?'Sem conexão':state.uid&&!state.demo?(state.sync?.phase==='synced'?'Nuvem conectada':state.sync?.phase==='syncing'?'Sincronizando…':'Histórico local + nuvem'):'Pronto para começar';
-    $('connectionStatus').innerHTML=`<i class="status-dot ${offline?'amber':'green'}"></i><span>${label}</span>`;
+    stableHTML($('connectionStatus'),`<i class="status-dot ${offline?'amber':'green'}"></i><span>${label}</span>`);
   }
   async function install() {
     if(installPrompt){const prompt=installPrompt;installPrompt=null;await prompt.prompt();await prompt.userChoice;$('installApp').hidden=true;return;}
@@ -785,12 +844,74 @@
     }, 15000);
   }
 
+  function updatePendingBanner() {
+    const node=$('pendingBanner');
+    const rows=state.history.filter(row=>!row.pago);
+    node.hidden=state.demo||!active()||!rows.length;
+    if(!node.hidden)stableHTML(node,`<div class="pending-symbol">${icon('clock')}</div><div><strong>PAGAMENTO PENDENTE</strong><p>${rows.length===1?'1 repasse aguardando pagamento':rows.length+' repasses aguardando pagamento'}</p></div>${btn('Ver pendências','pending-history','arrow-right','secondary small')}`);
+  }
+  function reminderPanel(){
+    if(state.demo)return '';
+    const pref=R.read(state.uid);
+    const perm=R.supported()?Notification.permission:'unsupported';
+    const status=pref.push&&perm==='granted'?'Notificações em segundo plano ativadas':pref.enabled&&perm==='granted'?'Ativo com o aplicativo aberto':pref.enabled?'Aviso no aplicativo · permissão não concedida':'Desativado';
+    return `<section class="card reminder-card"><div class="card-head"><div><h2 class="card-title">Lembretes de pagamento</h2><p class="muted text-small">Escolha o dia do mês e a hora. Depois dessa data, os repasses pendentes geram um lembrete por dia até serem marcados como pagos.</p></div>${icon('clock')}</div><span class="badge ${pref.enabled?'success':'neutral'}">${esc(status)}</span><form id="reminderForm" class="view-stack"><div class="form-grid"><label class="field">Dia do mês<input name="day" type="number" min="1" max="31" value="${pref.day}" required></label><label class="field">Hora (Brasília)<input name="time" type="time" value="${esc(pref.time)}" required></label></div><div class="row"><button class="button primary" ${reminderBusy?'disabled':''}>${icon('check')}${reminderBusy?'Salvando…':pref.enabled?'Salvar lembrete':'Permitir notificações'}</button>${pref.enabled?btn('Desativar','reminder-off','close','secondary',reminderBusy?'disabled':''):''}</div><p class="hint">Se o mês tiver menos dias, usamos o último dia. Não é uma cobrança automática. Em iPhone/iPad, adicione o app à tela inicial para receber notificações push.</p><p class="hint" role="status">${esc(reminderMessage||(!window.CELESTRICK_CONFIG.pushPublicKey?'O aviso no topo funciona sem instalar. Notificações com o app fechado precisam da configuração de envio em segundo plano.':''))}</p></form></section>`;
+  }
+  async function saveReminder(data){
+    if(!active()||reminderBusy)return;
+    reminderBusy=true;const uid=state.uid;
+    try{
+      const saved=await R.enable(uid,Number(data.day),data.time,window.CelestrickAuth.getClient());
+      if(uid!==state.uid||!active()){await R.disconnect(uid,window.CelestrickAuth.getClient());return;}
+      reminderMessage=saved.message;toast(saved.message);checkReminder(true);
+    }finally{reminderBusy=false;if(uid===state.uid&&state.view==='profile'&&active())render();}
+  }
+  async function disableReminder(){
+    const uid=state.uid;if(!active()||reminderBusy)return;reminderBusy=true;
+    try{const pref=R.read(uid);R.write(uid,{...pref,enabled:false,push:false});await R.disconnect(uid,window.CelestrickAuth.getClient());reminderMessage='Lembretes desativados. O aviso de pendência permanece no painel.';toast('Lembretes desativados.');}
+    finally{reminderBusy=false;if(uid===state.uid&&active())render();}
+  }
+  function checkReminder(force=false){
+    if(!R||!active()||!state.loaded||state.demo||document.hidden||(!force&&Date.now()-reminderLast<15000))return;
+    reminderLast=Date.now();R.check(state.uid,state.history,registration,()=>{state.filter='pending';go('history');}).catch(()=>{});
+  }
+  async function importPdf(file){
+    const uid=state.uid,epoch=++importEpoch,dialog=$('pdfDialog');
+    $('pdfStatus').textContent='Lendo sua fatura…';$('pdfReview').hidden=true;pdfReviewUid=null;
+    if(!dialog.open)dialog.showModal();
+    try{
+      const result=await window.CelestrickBill.read(file,progress=>{if(epoch===importEpoch&&dialog.open)$('pdfStatus').textContent=progress;});
+      if(uid!==state.uid||epoch!==importEpoch||!active()||!dialog.open)return;
+      const fields=[['mes','Mês de referência','month'],['vencimento','Vencimento','date'],['vTot','Valor total da fatura (R$)','text'],['kwhTot','Consumo total (kWh)','text'],['cosip','Iluminação pública (R$)','text'],['band','Bandeira tarifária (R$)','text']];
+      $('pdfStatus').textContent=(Object.keys(result.fields).length?'Confira os valores encontrados. ':'Nenhum valor identificado com segurança. Preencha os campos disponíveis. ')+result.notes.join(' ');
+      $('pdfFields').innerHTML=fields.map(([key,label,type])=>`<label class="field">${label}<input name="${key}" type="${type}" ${type==='text'?'inputmode="decimal"':''} placeholder="Não identificado" value="${esc(result.fields[key]===undefined?'':type==='text'?String(result.fields[key]):result.fields[key])}"></label>`).join('');
+      pdfReviewUid=uid;$('pdfReview').hidden=false;
+    }catch(error){if(epoch===importEpoch&&dialog.open)$('pdfStatus').textContent='Não foi possível ler a fatura. '+(error.message||'Tente outro PDF ou preencha manualmente.');}
+  }
+  $('pdfClose').addEventListener('click',()=>{++importEpoch;$('pdfDialog').close();});
+  $('pdfDialog').addEventListener('cancel',()=>{++importEpoch;});
+  $('pdfReview').addEventListener('submit',event=>{
+    event.preventDefault();if(!active()||state.uid!==pdfReviewUid)return;
+    try{
+      const next={...state.draft};let count=0;
+      for(const [key,value] of new FormData(event.currentTarget)){
+        if(!value.trim())continue;
+        if(['mes','vencimento'].includes(key)){if(key==='mes'&&!/^\d{4}-(0[1-9]|1[0-2])$/.test(value))throw Error('Mês inválido.');next[key]=value;count++;continue;}
+        const parsed=C.parse(value);if(!Number.isFinite(parsed)||parsed<0||(['kwhTot','vTot'].includes(key)&&parsed<=0))throw Error('Confira os valores numéricos antes de continuar.');
+        next[key]=C.localNumber(parsed);count++;
+      }
+      if(!count){toast('Preencha pelo menos um campo.');return;}
+      save('celestrick.draft',next);state.draft=next;state.dirty=true;state.result=null;pdfReviewUid=null; $('pdfDialog').close();go('calc');toast('Fatura preenchida. Confira as leituras do seu medidor e calcule.');
+    }catch(error){$('pdfStatus').textContent=error.message;}
+  });
+
   async function action(name,node) {
     const id=node?.dataset.id;
+    if(!state.demo&&!active()&&!['checkout','logout','refresh-access','refresh-payments','theme','install','update-check'].includes(name))return;
     switch(name){
       case 'profile':go('profile');break;
       case 'review-sync':go('profile');$('cloudPanel')?.scrollIntoView({behavior:'smooth',block:'start'});break;
-      case 'sync-now':if(historySync){await window.CelestrickAuth.refreshAccess();queueHistorySync(0);}break;
+      case 'sync-now':if(historySync&&canSyncHistory()&&state.sync.phase!=='syncing'){lastHistoryPull=Date.now();queueHistorySync(0);}break;
       case 'resolve-cloud':await resolveHistoryConflict(id,'cloud');break;
       case 'resolve-local':await resolveHistoryConflict(id,'local');break;
       case 'view-pro':go('profile');$('proPlan')?.scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'start'});break;
@@ -803,7 +924,10 @@
       case 'open-record':openRecord(id);break;
       case 'share-result':await shareRecord();break;
       case 'share-record':await shareRecord(id);break;
-      case 'share-pdf':$('pdfInput').click();break;
+      case 'import-pdf':if(requireWrite())$('pdfInput').click();break;
+      case 'share-pdf':$('sharePdfInput').click();break;
+      case 'pending-history':state.filter='pending';state.query='';go('history');break;
+      case 'reminder-off':await disableReminder();break;
       case 'export-csv':if(!state.demo)window.CelestrickExports.download(window.CelestrickExports.csvFile(state.history));break;
       case 'export-backup':if(!state.demo)window.CelestrickExports.download(backupFile());break;
       case 'import-backup':$('backupInput').click();break;
@@ -832,12 +956,13 @@
     if(node.dataset.filter){state.filter=node.dataset.filter;render();return;}
     if(node.dataset.chart){state.selectedMonth=node.dataset.chart;const metric=state.view==='analytics'?state.chartMetric:'kwh',row=state.history.find(r=>r.id===state.selectedMonth);$('chartDetail').innerHTML=`<span>${C.monthName(state.selectedMonth)}</span><strong>${row?(metric==='kwh'?num(row.meuKwh)+' kWh':fmt(row.meuValor)):'0 · Sem registro'}</strong>`;document.querySelectorAll('[data-chart]').forEach(el=>{el.classList.toggle('is-selected',el===node);el.setAttribute('aria-pressed',String(el===node));});return;}
     if(node.dataset.action)action(node.dataset.action,node).catch(error=>toast(error.message||'Não foi possível concluir. Tente novamente.'));
-    if(node.dataset.auth){closeDemoOffer(false);state.demo=false;$('workspace').hidden=true;syncAccountControls();}
+    if(node.dataset.auth && !state.snap?.user){$('accessGate').hidden=true;closeDemoOffer(false);state.demo=false;$('workspace').hidden=true;syncAccountControls();}
   });
   document.addEventListener('submit',async event=>{
-    const form=event.target;if(!form.closest('#viewRoot'))return;event.preventDefault();
+    const form=event.target;if(!form.closest('#viewRoot'))return;event.preventDefault();if(!state.demo&&!active())return;
     const data=Object.fromEntries(new FormData(form));
     try {
+      if(form.id==='reminderForm'){await saveReminder(data);return;}
       if(form.matches('[data-name-form]')){
         if(!requireWrite())return;const next={...state.cfg,nomeMe:C.cleanName(data.nomeMe),nomeBro:C.cleanName(data.nomeBro)};
         if(!C.hasNames(next)){toast('Preencha os nomes das duas pessoas.');return;}
@@ -874,7 +999,8 @@
       if(el.id==='applianceMode'){$('powerFields').hidden=el.value==='label';$('labelKwhField').hidden=el.value!=='label';}
       if(el.id==='appliancePreset'&&el.value!==''){const item=window.CELESTRICK_TIPS.examples[Number(el.value)],form=$('applianceForm');form.elements.name.value=item.name;form.elements.watts.value=C.localNumber(item.watts);form.elements.hours.value=C.localNumber(item.hoursPerDay);form.elements.days.value=item.days;form.elements.mode.value='power';$('powerFields').hidden=false;$('labelKwhField').hidden=true;toast('Valores de exemplo. Ajuste a potência e o uso ao seu aparelho.');}
       if(el.id==='backupInput'){const file=el.files[0];el.value='';await importBackup(file);}
-      if(el.id==='pdfInput'){const file=el.files[0];el.value='';if(!file)return;if(file.size>20*1024*1024)throw Error('Escolha um PDF de até 20 MB.');const signature=await file.slice(0,5).text();if(signature!=='%PDF-')throw Error('Selecione um arquivo PDF válido.');const result=await window.CelestrickExports.shareFile(new File([file],file.name,{type:'application/pdf'}));if(result==='downloaded')toast('PDF baixado. Anexe o arquivo no aplicativo que preferir.');}
+      if(el.id==='pdfInput'){const file=el.files[0];el.value='';if(file&&requireWrite())await importPdf(file);}
+      if(el.id==='sharePdfInput'){const file=el.files[0];el.value='';if(!file)return;if(file.size>20*1024*1024)throw Error('Escolha um PDF de até 20 MB.');const signature=await file.slice(0,5).text();if(signature!=='%PDF-')throw Error('Selecione um arquivo PDF válido.');const result=await window.CelestrickExports.shareFile(new File([file],file.name,{type:'application/pdf'}));if(result==='downloaded')toast('PDF baixado. Anexe o arquivo no aplicativo que preferir.');}
     }catch(error){toast(error.message);}
   });
   $('dialogCancel').addEventListener('click',()=>closeConfirm(false));$('dialogConfirm').addEventListener('click',()=>closeConfirm(true));
@@ -887,12 +1013,13 @@
   ['demoOfferClose','demoOfferLater'].forEach(id=>$(id)?.addEventListener('click',()=>closeDemoOffer()));
   $('demoOfferDialog')?.addEventListener('cancel',event=>{event.preventDefault();closeDemoOffer();});
   $('demoOfferDialog')?.addEventListener('click',event=>{if(event.target===event.currentTarget)closeDemoOffer();});
-  addEventListener('online',()=>{updateSyncUI();if(state.uid)window.CelestrickAuth.refreshAccess().then(()=>queueHistorySync(100));});addEventListener('offline',()=>{clearTimeout(syncTimer);updateSyncUI();if(state.uid)window.CelestrickAuth.refreshAccess();});
+  addEventListener('online',()=>updateSyncUI());addEventListener('offline',()=>{clearTimeout(syncTimer);updateSyncUI();});
   addEventListener('beforeinstallprompt',event=>{event.preventDefault();installPrompt=event;$('installApp').hidden=false;});
   addEventListener('appinstalled',()=>{$('installApp').hidden=true;toast('Celestrick adicionado à sua tela inicial.');});
   document.addEventListener('visibilitychange',()=>{if(!document.hidden&&state.uid&&!state.demo)window.CelestrickAuth.refreshAccess();});
   setInterval(()=>{if(!document.hidden&&state.uid&&!state.demo)window.CelestrickAuth.refreshAccess();},60000);
-  setInterval(()=>{if(!document.hidden)updateCountdown();},1000);
+  setInterval(()=>{updateCountdown();},1000);
+  setInterval(()=>{if(!document.hidden)checkReminder();},30000);
   addEventListener('storage',event=>{
     if(!state.uid||!event.key?.startsWith(state.prefix)||state.demo)return;
     if(event.key===state.prefix+'celestrick.cfg'||event.key===state.prefix+'celestrick.appliances'){
@@ -908,10 +1035,11 @@
   $('dismissUpdate').addEventListener('click',()=>{$('updateNotice').hidden=true;});
   if('serviceWorker' in navigator&&/^https?:$/.test(location.protocol)){
     let refreshing=false;
+    navigator.serviceWorker.addEventListener('message',event=>{if(event.data?.type==='OPEN_PENDING'&&active()){state.filter='pending';state.query='';go('history');}});
     navigator.serviceWorker.addEventListener('controllerchange',()=>{if(refreshing||!applyingUpdate)return;refreshing=true;location.reload();});
     addEventListener('load',async()=>{try{registration=await navigator.serviceWorker.register('sw.js',{updateViaCache:'none'});const ready=()=>{if(registration.waiting){updateWaiting=registration.waiting;$('updateNotice').hidden=false;}};ready();registration.addEventListener('updatefound',()=>{const worker=registration.installing;worker?.addEventListener('statechange',()=>{if(worker.state==='installed'&&navigator.serviceWorker.controller)ready();});});}catch{}});
   }
   try{applyTheme(localStorage.getItem('celestrick.appearance')||'dark',false);}catch{applyTheme('dark',false);}
   updateConnectivity();
-  window.CelestrickAuth.init({onState:onAuthState}).catch(()=>toast('Não foi possível conectar sua conta agora. Você ainda pode conhecer a demonstração.'));
+  window.CelestrickAuth.init({onState:onAuthState}).catch(()=>onAuthState({phase:'error',user:null,access:'sem_acesso',error:'Não foi possível conectar sua conta agora. Tente novamente.'}));
 })();
